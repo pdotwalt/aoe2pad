@@ -108,6 +108,33 @@ def main() -> int:
     if not only_set or "SteamIPCShim" in only_set:
         built_files.append(ipc_shim)
 
+    # If this Xcode's iPhoneOS.sdk CoreAudio.tbd lacks macOS HAL symbols (present on iPadOS 27 runtime),
+    # synthesize a minimal TBD pointing to /System/Library/Frameworks/CoreAudio.framework/CoreAudio
+    # so __DATA,__interpose binds cleanly at load time with exact two-level namespace.
+    ca_exports = sdk_index.exported_symbols("/System/Library/Frameworks/CoreAudio.framework/CoreAudio") or set()
+    coreaudio_link_flags = ["-framework", "CoreAudio"]
+    if "_AudioObjectGetPropertyData" not in ca_exports:
+        ca_tbd = work / "CoreAudioHAL.tbd"
+        ca_tbd.write_text(
+            "--- !tapi-tbd\n"
+            "tbd-version: 4\n"
+            f"targets: [ {sdk_index.target_arch} ]\n"
+            "install-name: '/System/Library/Frameworks/CoreAudio.framework/CoreAudio'\n"
+            "exports:\n"
+            f"  - targets: [ {sdk_index.target_arch} ]\n"
+            "    symbols: [\n"
+            "      _AudioObjectGetPropertyData,\n"
+            "      _AudioObjectGetPropertyDataSize,\n"
+            "      _AudioObjectSetPropertyData,\n"
+            "      _AudioObjectHasProperty,\n"
+            "      _AudioObjectAddPropertyListener,\n"
+            "      _AudioObjectRemovePropertyListener\n"
+            "    ]\n"
+            "...\n",
+            encoding="utf-8",
+        )
+        coreaudio_link_flags = [str(ca_tbd)]
+
     print("[3/4] Compiling AoeCompat_*.dylib shims...", flush=True)
     for entry in ordered:
         lib_name = entry["lib_name"]
@@ -126,7 +153,7 @@ def main() -> int:
                 str(ipc_shim),
                 "-framework", "UIKit", "-framework", "QuartzCore", "-framework", "GameController",
                 "-framework", "Metal", "-framework", "CoreGraphics", "-framework", "AudioToolbox",
-                "-framework", "AVFoundation", "-framework", "CoreAudio", "-framework", "CoreImage",
+                "-framework", "AVFoundation", *coreaudio_link_flags, "-framework", "CoreImage",
                 "-framework", "ImageIO", "-framework", "Security", "-framework", "Network", "-lc++", "-lz",
                 "-Wl,-alias,_OBJC_CLASS_$_AoeNSColor,_OBJC_CLASS_$_NSColor",
                 "-Wl,-alias,_OBJC_METACLASS_$_AoeNSColor,_OBJC_METACLASS_$_NSColor",

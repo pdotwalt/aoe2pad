@@ -11,9 +11,9 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: 'macOS runner label (macos-14, macos-15, macos-26, macos-latest)'
+        description: 'macOS runner label (macos-26, macos-15, macos-latest)'
         required: false
-        default: 'macos-14'
+        default: 'macos-26'
       only:
         description: 'Optional comma-separated shim names (empty = all)'
         required: false
@@ -21,7 +21,7 @@ on:
 
 jobs:
   build-ios-shims:
-    runs-on: ${{ github.event.inputs.runner || 'macos-14' }}
+    runs-on: ${{ github.event.inputs.runner || 'macos-26' }}
     steps:
       - uses: actions/checkout@v4
 

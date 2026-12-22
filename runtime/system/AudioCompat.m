@@ -5,7 +5,29 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <AVFoundation/AVFoundation.h>
 #import <CoreAudio/CoreAudioTypes.h>
+#if __has_include(<CoreAudio/AudioHardwareBase.h>)
 #import <CoreAudio/AudioHardwareBase.h>
+#else
+typedef UInt32 AudioObjectID;
+typedef UInt32 AudioObjectPropertySelector;
+typedef UInt32 AudioObjectPropertyScope;
+typedef UInt32 AudioObjectPropertyElement;
+typedef struct AudioObjectPropertyAddress {
+    AudioObjectPropertySelector mSelector;
+    AudioObjectPropertyScope mScope;
+    AudioObjectPropertyElement mElement;
+} AudioObjectPropertyAddress;
+enum {
+    kAudioObjectUnknown = 0,
+    kAudioHardwareBadPropertySizeError = 'size',
+    kAudioHardwareIllegalOperationError = 'nope',
+    kAudioHardwareUnknownPropertyError = 'who?',
+    kAudioDevicePropertyDeviceUID = 'uid ',
+    kAudioObjectPropertyName = 'lnam',
+    kAudioDevicePropertyPreferredChannelsForStereo = 'dch2',
+    kAudioDevicePropertyPreferredChannelLayout = 'srnd',
+};
+#endif
 #include <math.h>
 #include "AoeCompat.h"
 
