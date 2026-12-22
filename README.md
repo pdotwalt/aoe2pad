@@ -1,0 +1,56 @@
+# AoE2Pad — Native AoE2:DE for iPad Pro M4
+
+Run Feral Interactive's native Apple Silicon macOS build of **Age of Empires II: Definitive Edition** directly on an **iPad Pro M4** at full ARM64 native speed — zero emulation, zero streaming, zero instruction patching, and **zero iOS Simulator required to build**.
+
+## Architecture Highlights
+
+- **Byte-identical game code:** Pure-Python header-only Mach-O retargeting (`tools/macho.py`) rewrites only `LC_BUILD_VERSION` and framework load paths while verifying every `__TEXT`/`__DATA` section is SHA-256 identical. `feral.metallib` runs completely unmodified.
+- **Zero-Simulator build pipeline:** `tools/sdk_survey.py` statically diffs Feral's binary and Valve's `steamclient.dylib` against Xcode's `iPhoneOS.sdk` `.tbd` stubs — builds on your MacBook Neo in seconds and adapts automatically to new AoE2:DE Steam updates.
+- **Tuned for iPad Pro M4 (8 GB) at 120 Hz ProMotion:**
+  - Defaults to **1.5x Retina** (`2064×1548` on 13" M4 / `1815×1251` on 11" M4 — 2.25× sharper than 1.0x while keeping comfortable headroom under 8 GB Jetsam), with a `1.0x / 1.5x / 2.0x` selector in **iPad Settings → AoE2Pad**.
+  - Requests `com.apple.developer.kernel.increased-memory-limit` (and `extended-virtual-addressing` if granted).
+  - Fixes both hardware iPadOS memory leaks (`BTAudioHALPlugin` 20k/s string leak via local `AudioObject*` HAL bypass + `CFCalendar` 40 MB/min autoreleasepool leak) and the `std::locale("en_US.UTF-8")` crash.
+  - In-memory read-only `DataTreeIndex` solves case-sensitive APFS and cuts ~2.2M startup `stat()` calls to ~55k.
+- **Dual First-Class Controls (Mouse + Keyboard AND Touch + Apple Pencil):**
+  - **Mouse / Trackpad / Keyboard:** Zero-latency click/drag/right-click/scroll-zoom (`UITouchTypeIndirectPointer` + `GCMouse` middle-click + `GCKeyboard` full hotkeys), no artificial 100 ms click hold. Touch side strip auto-hides whenever hardware mouse/keyboard is active.
+  - **Touch / Apple Pencil:** Two-finger tap right-click, calibrated 2/3-finger map pan, pinch zoom, Apple Pencil sticky orders + barrel double-tap / Pro squeeze deselect, and parchment side shortcuts (`R-CLICK`, `IDLE`, `TOWN`, `ZOOM +/−`, `MENU`).
+- **Hardened Dual-Mode Steam Online Multiplayer:**
+  - **Standalone Mode (Default, online & offline):** Runs Valve's genuine `steamclient.dylib` in-process with a native 50-line Mach `com.valvesoftware.steam.ipctool` responder (no retargeted `ipcserver` binary, no hardcoded offsets), neutral configurable device name (`"MacBook"`), and Breakpad/crashhandler telemetry silenced so iPad crash dumps are never uploaded to Valve.
+  - **Stock MacBook Neo Relay Mode (Optional, lowest ban risk at home/Tailscale):** Toggle **Use Stock MacBook Neo Relay** in iPad Settings and run `scripts/aoe2pad.sh relay` on your MacBook Neo — Valve only ever talks to 100% unmodified macOS Steam.
+
+## Quickstart on Your MacBook Neo
+
+### One-Time Prerequisites
+1. Install **Xcode** (with iOS platform) and open it once.
+2. Install **Steam for Mac** and install your owned **Age of Empires II: Definitive Edition**.
+3. Enable **Developer Mode** on your M4 iPad Pro (`Settings → Privacy & Security → Developer Mode`) and connect it via USB-C.
+4. In Xcode, register your bundle ID (e.g. `com.yourname.aoe2pad`) with a paid Apple Developer Team and add the **Increased Memory Limit** capability (and optionally **Extended Virtual Addressing**), then let Xcode download the provisioning profile once.
+
+### Build, Install & Sync
+```zsh
+export AOE2PAD_BUNDLE_ID=com.yourname.aoe2pad
+
+# 1. Verify Xcode, Mac AoE2:DE, Steam, iPad USB, and signing profile
+scripts/aoe2pad.sh check
+
+# 2. Build, sign, and install onto your iPad Pro M4 (in-place; preserves saves & data)
+scripts/aoe2pad.sh build
+
+# 3. Copy the ~20 GB game data tree once (or drag AgeOfEmpires2Data in Finder -> iPad -> Files -> AoE2Pad)
+scripts/aoe2pad.sh sync
+```
+
+### Optional: Lowest-Risk Stock MacBook Neo Steam Relay
+```zsh
+# Pair once over USB-C (writes LAN + Tailscale addresses & 256-bit token to iPad):
+scripts/aoe2pad.sh pair
+
+# Start relay whenever Steam is open on your MacBook Neo:
+scripts/aoe2pad.sh relay
+```
+Then toggle **Use Stock MacBook Neo Relay** on in **iPad Settings → AoE2Pad**.
+
+## Tests
+```sh
+python3 -m unittest discover -s tests -v
+```

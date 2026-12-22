@@ -1,0 +1,45 @@
+name: Build iPadOS Runtime Shims
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'runtime/**'
+      - 'tools/**'
+      - 'tests/**'
+      - '.github/workflows/build-shims.yml'
+  workflow_dispatch:
+    inputs:
+      only:
+        description: 'Optional comma-separated shim names (empty = all)'
+        required: false
+        default: ''
+
+jobs:
+  build-ios-shims:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Python unit tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Show Xcode & iPhoneOS SDK
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+
+      - name: Compile arm64 iPadOS runtime shims
+        run: |
+          ARGS=""
+          if [ -n "${{ github.event.inputs.only }}" ]; then
+            ARGS="--only ${{ github.event.inputs.only }}"
+          fi
+          python3 tools/build_shims.py --out-tgz dist/aoe2pad-delta.tgz $ARGS
+
+      - name: Upload compiled dylib delta
+        uses: actions/upload-artifact@v4
+        with:
+          name: aoe2pad-delta
+          path: dist/aoe2pad-delta.tgz
+          retention-days: 7

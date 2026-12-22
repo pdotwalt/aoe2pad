@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+build/
+dist/
+work/
+*.ipa
+*.tgz
+*.tar.gz
+*.mobileprovision
+*.p12
+*.cer
+*.pem
+.DS_Store

@@ -1,0 +1,335 @@
+[
+  {
+    "lib_name": "AVFoundation",
+    "reexports": [
+      "/System/Library/Frameworks/AVFoundation.framework/AVFoundation"
+    ],
+    "symbols": [
+      "_OBJC_CLASS_$_AVCaptureScreenInput"
+    ]
+  },
+  {
+    "lib_name": "AppKit",
+    "reexports": [],
+    "symbols": [
+      "_NSApp",
+      "_NSApplicationDidBecomeActiveNotification",
+      "_NSApplicationLaunchUserNotificationKey",
+      "_NSApplicationMain",
+      "_NSApplicationWillResignActiveNotification",
+      "_NSBeep",
+      "_NSDocumentTypeDocumentAttribute",
+      "_NSHTMLTextDocumentType",
+      "_NSImageNameTouchBarPlayTemplate",
+      "_NSModalPanelRunLoopMode",
+      "_NSPasteboardTypeString",
+      "_NSTouchBarItemIdentifierFixedSpaceLarge",
+      "_NSTouchBarItemIdentifierFixedSpaceSmall",
+      "_NSTouchBarItemIdentifierFlexibleSpace",
+      "_NSTouchBarItemIdentifierOtherItemsProxy",
+      "_NSWorkspaceLaunchConfigurationArguments",
+      "_NSWorkspaceLaunchConfigurationEnvironment",
+      "_OBJC_CLASS_$_NSAlert",
+      "_OBJC_CLASS_$_NSApplication",
+      "_OBJC_CLASS_$_NSButton",
+      "_OBJC_CLASS_$_NSColor",
+      "_OBJC_CLASS_$_NSCursor",
+      "_OBJC_CLASS_$_NSCustomTouchBarItem",
+      "_OBJC_CLASS_$_NSEvent",
+      "_OBJC_CLASS_$_NSFont",
+      "_OBJC_CLASS_$_NSGraphicsContext",
+      "_OBJC_CLASS_$_NSGroupTouchBarItem",
+      "_OBJC_CLASS_$_NSImage",
+      "_OBJC_CLASS_$_NSImageView",
+      "_OBJC_CLASS_$_NSMenu",
+      "_OBJC_CLASS_$_NSMenuItem",
+      "_OBJC_CLASS_$_NSOpenPanel",
+      "_OBJC_CLASS_$_NSPasteboard",
+      "_OBJC_CLASS_$_NSProgressIndicator",
+      "_OBJC_CLASS_$_NSRunningApplication",
+      "_OBJC_CLASS_$_NSSavePanel",
+      "_OBJC_CLASS_$_NSScreen",
+      "_OBJC_CLASS_$_NSScrubber",
+      "_OBJC_CLASS_$_NSScrubberFlowLayout",
+      "_OBJC_CLASS_$_NSScrubberItemView",
+      "_OBJC_CLASS_$_NSSound",
+      "_OBJC_CLASS_$_NSTextField",
+      "_OBJC_CLASS_$_NSTouchBar",
+      "_OBJC_CLASS_$_NSTrackingArea",
+      "_OBJC_CLASS_$_NSView",
+      "_OBJC_CLASS_$_NSWindow",
+      "_OBJC_CLASS_$_NSWindowController",
+      "_OBJC_CLASS_$_NSWorkspace",
+      "_OBJC_CLASS_$_NSWorkspaceOpenConfiguration"
+    ]
+  },
+  {
+    "lib_name": "ApplicationServices",
+    "reexports": [],
+    "symbols": [
+      "_CGDisplayPixelsHigh",
+      "_CGDisplayPixelsWide",
+      "_CGEventSourceSecondsSinceLastEventType",
+      "_CGGetActiveDisplayList",
+      "_CGMainDisplayID",
+      "_DADiskCopyDescription",
+      "_DADiskCreateFromBSDName",
+      "_DASessionCreate",
+      "_GetCurrentProcess",
+      "_GetFrontProcess",
+      "_GetProcessPID"
+    ]
+  },
+  {
+    "lib_name": "AudioUnit",
+    "reexports": [
+      "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox"
+    ],
+    "symbols": []
+  },
+  {
+    "lib_name": "Carbon",
+    "reexports": [],
+    "symbols": [
+      "_Gestalt",
+      "_LMGetKbdType",
+      "_SecTrustCopyAnchorCertificates",
+      "_TISCopyCurrentASCIICapableKeyboardInputSource",
+      "_TISCopyCurrentASCIICapableKeyboardLayoutInputSource",
+      "_TISCopyCurrentKeyboardInputSource",
+      "_TISCopyCurrentKeyboardLayoutInputSource",
+      "_TISGetInputSourceProperty",
+      "_TISSelectInputSource",
+      "_kTISNotifySelectedKeyboardInputSourceChanged",
+      "_kTISPropertyInputSourceID",
+      "_kTISPropertyInputSourceIsASCIICapable",
+      "_kTISPropertyInputSourceLanguages",
+      "_kTISPropertyInputSourceType",
+      "_kTISPropertyLocalizedName",
+      "_kTISPropertyUnicodeKeyLayoutData",
+      "_kTISTypeKeyboardLayout"
+    ]
+  },
+  {
+    "lib_name": "Cocoa",
+    "reexports": [],
+    "symbols": []
+  },
+  {
+    "lib_name": "Collaboration",
+    "reexports": [],
+    "symbols": [
+      "_OBJC_CLASS_$_CBIdentity",
+      "_OBJC_CLASS_$_CBIdentityAuthority"
+    ]
+  },
+  {
+    "lib_name": "CoreGraphics",
+    "reexports": [
+      "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics"
+    ],
+    "symbols": [
+      "_CGAssociateMouseAndMouseCursorPosition",
+      "_CGDirectDisplayCopyCurrentMetalDevice",
+      "_CGDisplayBitsPerPixel",
+      "_CGDisplayBounds",
+      "_CGDisplayCopyAllDisplayModes",
+      "_CGDisplayCopyDisplayMode",
+      "_CGDisplayGammaTableCapacity",
+      "_CGDisplayIsInMirrorSet",
+      "_CGDisplayModeGetHeight",
+      "_CGDisplayModeGetIOFlags",
+      "_CGDisplayModeGetRefreshRate",
+      "_CGDisplayModeGetWidth",
+      "_CGDisplayModeRelease",
+      "_CGDisplayPixelsHigh",
+      "_CGDisplayPixelsWide",
+      "_CGDisplayRegisterReconfigurationCallback",
+      "_CGDisplayRemoveReconfigurationCallback",
+      "_CGDisplayScreenSize",
+      "_CGEventCreate",
+      "_CGEventCreateKeyboardEvent",
+      "_CGEventCreateMouseEvent",
+      "_CGEventCreateScrollWheelEvent",
+      "_CGEventGetFlags",
+      "_CGEventGetLocation",
+      "_CGEventKeyboardSetUnicodeString",
+      "_CGEventPost",
+      "_CGEventSetFlags",
+      "_CGEventSetIntegerValueField",
+      "_CGEventSourceButtonState",
+      "_CGEventSourceCreate",
+      "_CGEventSourceKeyState",
+      "_CGEventSourceSecondsSinceLastEventType",
+      "_CGEventSourceSetLocalEventsSuppressionInterval",
+      "_CGGetActiveDisplayList",
+      "_CGGetDisplayTransferByTable",
+      "_CGGetOnlineDisplayList",
+      "_CGMainDisplayID",
+      "_CGSessionCopyCurrentDictionary",
+      "_CGSetDisplayTransferByTable",
+      "_CGWarpMouseCursorPosition",
+      "_DADiskCopyDescription",
+      "_DADiskCreateFromBSDName",
+      "_DASessionCreate",
+      "_GetCurrentProcess",
+      "_GetFrontProcess",
+      "_GetProcessPID"
+    ]
+  },
+  {
+    "lib_name": "CoreServices",
+    "reexports": [
+      "/System/Library/Frameworks/CoreServices.framework/CoreServices"
+    ],
+    "symbols": [
+      "_AEBuildAppleEvent",
+      "_AESendMessage",
+      "_FSCreateStringFromHFSUniStr",
+      "_FSGetCatalogInfo",
+      "_FSGetVolumeInfo",
+      "_FSPathMakeRef",
+      "_Gestalt",
+      "_LSCopyApplicationURLsForBundleIdentifier",
+      "_LSOpenCFURLRef",
+      "_LSRegisterURL",
+      "_SecTrustCopyAnchorCertificates",
+      "_TISCopyCurrentASCIICapableKeyboardLayoutInputSource",
+      "_TISCopyCurrentKeyboardLayoutInputSource",
+      "_TISGetInputSourceProperty",
+      "_UCConvertCFAbsoluteTimeToLongDateTime",
+      "_UCConvertLongDateTimeToCFAbsoluteTime",
+      "_UCKeyTranslate"
+    ]
+  },
+  {
+    "lib_name": "CoreVideo",
+    "reexports": [
+      "/System/Library/Frameworks/CoreVideo.framework/CoreVideo"
+    ],
+    "symbols": [
+      "_CVDisplayLinkCreateWithActiveCGDisplays",
+      "_CVDisplayLinkRelease",
+      "_CVDisplayLinkSetCurrentCGDisplay",
+      "_CVDisplayLinkSetOutputCallback",
+      "_CVDisplayLinkStart",
+      "_CVDisplayLinkStop"
+    ]
+  },
+  {
+    "lib_name": "DiskArbitration",
+    "reexports": [],
+    "symbols": [
+      "_CGDisplayPixelsHigh",
+      "_CGDisplayPixelsWide",
+      "_CGEventSourceSecondsSinceLastEventType",
+      "_CGGetActiveDisplayList",
+      "_CGMainDisplayID",
+      "_DADiskCopyDescription",
+      "_DADiskCreateFromBSDName",
+      "_DASessionCreate",
+      "_GetCurrentProcess",
+      "_GetFrontProcess",
+      "_GetProcessPID",
+      "_kDADiskDescriptionMediaUUIDKey"
+    ]
+  },
+  {
+    "lib_name": "ForceFeedback",
+    "reexports": [],
+    "symbols": [
+      "_FFCreateDevice",
+      "_FFDeviceCreateEffect",
+      "_FFDeviceEscape",
+      "_FFDeviceGetForceFeedbackCapabilities",
+      "_FFDeviceReleaseEffect",
+      "_FFDeviceSetForceFeedbackProperty",
+      "_FFEffectDownload",
+      "_FFEffectGetEffectStatus",
+      "_FFEffectSetParameters",
+      "_FFEffectStart",
+      "_FFEffectStop",
+      "_FFIsForceFeedback",
+      "_FFReleaseDevice"
+    ]
+  },
+  {
+    "lib_name": "Foundation",
+    "reexports": [
+      "/System/Library/Frameworks/Foundation.framework/Foundation"
+    ],
+    "symbols": [
+      "_OBJC_CLASS_$_NSUserNotificationCenter"
+    ]
+  },
+  {
+    "lib_name": "IOBluetooth",
+    "reexports": [],
+    "symbols": [
+      "_OBJC_CLASS_$_IOBluetoothDevice"
+    ]
+  },
+  {
+    "lib_name": "Metal",
+    "reexports": [
+      "/System/Library/Frameworks/Metal.framework/Metal"
+    ],
+    "symbols": [
+      "_MTLCopyAllDevicesWithObserver",
+      "_MTLDeviceRemovalRequestedNotification",
+      "_MTLDeviceWasAddedNotification",
+      "_MTLDeviceWasRemovedNotification",
+      "_MTLRemoveDeviceObserver"
+    ]
+  },
+  {
+    "lib_name": "OpenGL",
+    "reexports": [],
+    "symbols": []
+  },
+  {
+    "lib_name": "ScriptingBridge",
+    "reexports": [],
+    "symbols": []
+  },
+  {
+    "lib_name": "Security",
+    "reexports": [
+      "/System/Library/Frameworks/Security.framework/Security"
+    ],
+    "symbols": [
+      "_AuthorizationCopyRights",
+      "_AuthorizationCreate",
+      "_AuthorizationExecuteWithPrivileges",
+      "_AuthorizationFree",
+      "_Gestalt",
+      "_SecCertificateAddToKeychain",
+      "_SecCertificateCopyLongDescription",
+      "_SecIdentityCreateWithCertificate",
+      "_SecItemExport",
+      "_SecItemImport",
+      "_SecKeychainAddGenericPassword",
+      "_SecKeychainFindGenericPassword",
+      "_SecKeychainItemCopyAttributesAndData",
+      "_SecKeychainItemDelete",
+      "_SecKeychainItemFreeAttributesAndData",
+      "_SecKeychainItemModifyContent",
+      "_SecSignTransformCreate",
+      "_SecTransformExecute",
+      "_SecTransformSetAttribute",
+      "_SecTrustCopyAnchorCertificates",
+      "_SecTrustSettingsSetTrustSettings",
+      "_TISCopyCurrentASCIICapableKeyboardLayoutInputSource",
+      "_TISCopyCurrentKeyboardLayoutInputSource",
+      "_TISGetInputSourceProperty",
+      "_kSecTransformInputAttributeName"
+    ]
+  },
+  {
+    "lib_name": "libswiftIOKit",
+    "reexports": [],
+    "symbols": [
+      "__swift_FORCE_LOAD_$_swiftIOKit"
+    ]
+  }
+]
