@@ -12,7 +12,7 @@ static BOOL AoeFallbackZoom;
 
 static const NSTimeInterval AoeHoverSettle = 0.040;
 
-static BOOL AoeMapPanActive(void) { return AoeMapPan.pressed; }
+static BOOL AoeFingersBusy(void) { return AoeContacts.count || AoeMapPan.pressed; }
 
 @implementation AoeGameViewHost (Fallback)
 

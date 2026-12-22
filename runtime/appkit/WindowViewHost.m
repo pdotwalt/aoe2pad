@@ -24,7 +24,7 @@ extern void AoeUIKitSetPointerPosition(CGPoint point);
 extern CGPoint AoeUIKitPointerPosition(void);
 extern void AoeArmUserPaste(void);
 extern void AoeSetHardwareCursorVisible(BOOL visible);
-static BOOL AoeMapPanActive(void);
+static BOOL AoeFingersBusy(void);
 
 @protocol AoeMouseEventProto
 @property(nonatomic) NSUInteger type, modifierFlags;
@@ -381,7 +381,7 @@ static NSSet<UITouch *> *AoeDirectTouches(NSSet<UITouch *> *touches) {
         BOOL pencil = pencilAt > 0 && now - pencilAt < 0.15;
         if (g.state == UIGestureRecognizerStateChanged && !pencil) AoeSetHardwareInputMode(YES);
         // Held over the glass by the hand that is not touching, it must not disturb the fingers.
-        if (!pencil || (!AoeContacts.count && !AoeMapPanActive())) [(AoeGameViewHost *)host dispatchMouse:5 point:pt wheel:0];
+        if (!pencil || !AoeFingersBusy()) [(AoeGameViewHost *)host dispatchMouse:5 point:pt wheel:0];
     }
     for (AoeTrackingRec *rec in self.records.copy) {
         CGRect rect = ((CGRect (*)(id, SEL))objc_msgSend)(rec.area, sel_registerName("rect"));
