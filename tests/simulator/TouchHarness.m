@@ -196,7 +196,7 @@ static FakeEvent *Ev;
 
 static void onMain(dispatch_block_t b) { if (NSThread.isMainThread) b(); else dispatch_sync(dispatch_get_main_queue(), b); }
 // Waits, and on a slow machine until the game has drawn about as many frames as a fast one would.
-static int Frames;
+static int Frames, InputFrame;
 static void rest(double s) {
     int until = Frames + (int)(s * 50);
     usleep((useconds_t)(s * 1e6));
@@ -208,18 +208,18 @@ static FakeTouch *press(double x, double y, UITouchType kind) {
     t.at = CGPointMake(x, y);
     t.kind = kind;
     t.taps = 1;
-    onMain(^{ [Host touchesBegan:[NSSet setWithObject:t] withEvent:Ev]; });
+    onMain(^{ [Host touchesBegan:[NSSet setWithObject:t] withEvent:Ev]; InputFrame = Frames; });
     return t;
 }
 static FakeTouch *finger(double x, double y) { return press(x, y, UITouchTypeDirect); }
 static void to(FakeTouch *t, double x, double y) {
-    onMain(^{ t.at = CGPointMake(x, y); [Host touchesMoved:[NSSet setWithObject:t] withEvent:Ev]; });
+    onMain(^{ t.at = CGPointMake(x, y); [Host touchesMoved:[NSSet setWithObject:t] withEvent:Ev]; InputFrame = Frames; });
 }
 static void slide(FakeTouch *t, double x, double y, int steps) {
     CGPoint a = t.at;
     for (int i = 1; i <= steps; i++) { to(t, a.x + (x - a.x) * i / steps, a.y + (y - a.y) * i / steps); rest(0.008); }
 }
-static void lift(FakeTouch *t) { onMain(^{ [Host touchesEnded:[NSSet setWithObject:t] withEvent:Ev]; }); }
+static void lift(FakeTouch *t) { onMain(^{ [Host touchesEnded:[NSSet setWithObject:t] withEvent:Ev]; InputFrame = Frames; }); }
 static void tap(double x, double y) { FakeTouch *t = finger(x, y); rest(0.05); lift(t); rest(0.12); }
 
 // --- Checking ---
@@ -229,6 +229,8 @@ static double Began;
 static NSMutableString *Report;
 
 static NSString *seen(void) {
+    // The game reads its events once per frame: let it get to the last one.
+    for (int i = 0; i < 400 && *(volatile int *)&Frames < InputFrame + 2; i++) usleep(5000);
     __block NSString *s;
     onMain(^{ s = [Log componentsJoinedByString:@" | "]; });
     return s;
