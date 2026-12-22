@@ -41,6 +41,8 @@ static uint8_t *MUnit, *MVillager, *MHouse, *Knight, *Villager, *House;
 static NSMutableArray<NSString *> *Log;
 static CGFloat Scale;
 static double PxW, PxH;
+static UIWindow *Win;
+static UIView *Host;
 enum { UnitX = 700, UnitY = 420, HouseX = 1000, HouseY = 420 };     // points
 
 static void note(NSString *f, ...) {
@@ -144,7 +146,7 @@ static void buildGame(void) {
 @implementation StandInView
 static int Downs, Ups;
 static void mouse(NSString *name, NSEvent *e) {
-    CGFloat h = [(NSView *)[(id)e valueForKeyPath:@"window.contentView"] deHost].bounds.size.height;
+    CGFloat h = Host.bounds.size.height;
     CGPoint p = CGPointMake(e.locationInWindow.x, h - e.locationInWindow.y);
     note(@"%@ %.0f,%.0f%@%@", name, p.x, p.y, e.clickCount > 1 ? @" x2" : @"", e.modifierFlags ? @" shift" : @"");
 }
@@ -190,8 +192,6 @@ static void mouse(NSString *name, NSEvent *e) {
 - (UIEventButtonMask)buttonMask { return self.mask; }
 @end
 
-static UIWindow *Win;
-static UIView *Host;
 static FakeEvent *Ev;
 
 static void onMain(dispatch_block_t b) { if (NSThread.isMainThread) b(); else dispatch_sync(dispatch_get_main_queue(), b); }
@@ -659,8 +659,14 @@ static NSWindow *Mac;
     self.window = Win = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     Win.rootViewController = [UIViewController new];
     [Win makeKeyAndVisible];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [self start]; });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [self turnThenStart:10]; });
     return YES;
+}
+- (void)turnThenStart:(int)tries {
+    if (Win.bounds.size.width > Win.bounds.size.height || !tries) { [self start]; return; }
+    UIWindowSceneGeometryPreferencesIOS *g = [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:UIInterfaceOrientationMaskLandscapeRight];
+    [Win.windowScene requestGeometryUpdateWithPreferences:g errorHandler:^(NSError *e) { printf("rotation: %s\n", e.localizedDescription.UTF8String); }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [self turnThenStart:tries - 1]; });
 }
 - (void)start {
     [NSUserDefaults.standardUserDefaults removeObjectForKey:@"Aoe2PadGestureGuideSeen"];
@@ -684,6 +690,7 @@ static NSWindow *Mac;
     PxW = b.size.width * Scale;
     PxH = b.size.height * Scale;
     [Report appendFormat:@"%@ %.0fx%.0f pt, render scale %.1f\n", UIDevice.currentDevice.systemVersion, b.size.width, b.size.height, Scale];
+    printf("%s", Report.UTF8String);
     CADisplayLink *link = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame)];
     [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     Began = CACurrentMediaTime();
