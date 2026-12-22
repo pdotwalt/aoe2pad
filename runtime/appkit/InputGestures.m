@@ -235,6 +235,7 @@ static void AoeFlushPendingUp(void) {
 
     if (!AoeMatchActive() || [self pointInHUD:pt]) {
         T.secondary = AoeMatchActive() && AoeOrderActive();     // e.g. send units via the minimap
+        self.activeClickCount = MAX((NSInteger)touch.tapCount, 1);
         [self beginPress];
         return;
     }
@@ -518,7 +519,15 @@ static void AoeFlushPendingUp(void) {
     double stretch = 16.0 / 9.0;    // for every view at most as wide as 16:9
     AoeVec off;
     // The game blanks its cursor the moment drag scrolling really starts.
-    BOOL scrolling = AoeCurrentCursorKind() == AoeCursorBlank;
+    static BOOL blankSeen;
+    BOOL blank = AoeCurrentCursorKind() == AoeCursorBlank;
+    if (blank) blankSeen = YES;
+    // Without that signal, assume only a selection makes the game wait.
+    BOOL scrolling = blank || (!blankSeen && !AoeMaybeSelected);
+    if (!AoeMapPan.live && scrolling) {
+        AoeLogTap([NSString stringWithFormat:@"pan live after %.0f ms blank=%d cursor=%@",
+                   (CACurrentMediaTime() - AoeMapPan.pressedAt) * 1000, blank, AoeCurrentCursorName()]);
+    }
     if (AoePanStep(&AoeMapPan, CACurrentMediaTime(), scrolling, sz.width, stretch, &off)) {
         [self dispatchMouse:7 point:CGPointMake(AoePanAnchor.x + off.x, AoePanAnchor.y + off.y) wheel:0];
         return;

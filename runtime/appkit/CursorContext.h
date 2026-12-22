@@ -96,7 +96,7 @@ static NSString *AoeIdentifyCursor(CGImageRef img) {
         for (int i = 0; i < AoeCursorBytes; i++) diff += (unsigned)abs((int)px[i] - (int)t->px[i]);
         if (diff < best) { best = diff; name = t.name; }
     }
-    return best < 12u * AoeCursorBytes ? name : @"?";
+    return best < 18u * AoeCursorBytes ? name : @"?";
 }
 
 static AoeCursorKind AoeKindForCursorName(NSString *name) {
