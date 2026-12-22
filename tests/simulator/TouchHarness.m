@@ -220,6 +220,7 @@ static void tap(double x, double y) { FakeTouch *t = finger(x, y); rest(0.05); l
 
 static int Failed, Passed;
 static double Began;
+static int Frames;
 static NSMutableString *Report;
 
 static NSString *seen(void) {
@@ -688,6 +689,7 @@ static NSWindow *Mac;
     Began = CACurrentMediaTime();
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         script();
+        [Report appendFormat:@"%.0f frames/s\n", Frames / (CACurrentMediaTime() - Began)];
         [Report appendFormat:@"%d passed, %d failed\n", Passed, Failed];
         [Report writeToFile:[NSString stringWithFormat:@"%s/report.txt", getenv("HARNESS_OUT") ?: "/tmp"] atomically:YES
                    encoding:NSUTF8StringEncoding error:nil];
@@ -696,6 +698,7 @@ static NSWindow *Mac;
     });
 }
 - (void)frame {
+    Frames++;
     NSApplication *app = [NSApplication sharedApplication];
     NSEvent *e;
     while ((e = [app nextEventMatchingMask:NSUIntegerMax untilDate:nil inMode:nil dequeue:YES])) [app sendEvent:e];

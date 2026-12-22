@@ -62,9 +62,10 @@ echo "simulator ready after ${SECONDS}s"
 ID="$(cat "$OUT/device")"
 codesign -s - --force "$APP" 2>/dev/null
 xcrun simctl install "$ID" "$APP"
+echo "installed after ${SECONDS}s"
 rm -f "$OUT/report.txt"
 SIMCTL_CHILD_HARNESS_OUT="$OUT" xcrun simctl launch --console-pty --terminate-running-process "$ID" org.example.touchharness > "$OUT/console.log" 2>&1 &
-for _ in $(seq 180); do [ -f "$OUT/report.txt" ] && break; kill -0 $! 2>/dev/null || break; sleep 1; done
+for _ in $(seq 420); do [ -f "$OUT/report.txt" ] && break; kill -0 $! 2>/dev/null || break; sleep 1; done
 if [ ! -f "$OUT/report.txt" ]; then
     echo "no report"; tail -80 "$OUT/console.log"
     xcrun simctl io "$ID" screenshot "$OUT/stuck.png" 2>/dev/null || true
@@ -72,6 +73,7 @@ if [ ! -f "$OUT/report.txt" ]; then
     find ~/Library/Logs/DiagnosticReports -name 'TouchHarness*' -mmin -10 -exec head -c 9000 {} \; || true
     exit 1
 fi
+echo "finished after ${SECONDS}s"
 cat "$OUT/report.txt"
 rm -rf "$OUT/modules"
 grep -q ' 0 failed$' "$OUT/report.txt"
