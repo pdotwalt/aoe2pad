@@ -420,11 +420,13 @@ def extract_macos_string_constants(symbols: Iterable[str]) -> Dict[str, str]:
         fw_paths = [f"/System/Library/Frameworks/{fw}.framework/{fw}" for fw in MACOS_CONSTANT_FRAMEWORKS]
         for sym in candidates:
             for fw in fw_paths:
-                proc = subprocess.run([str(exe), fw, sym], capture_output=True, text=True)
-                if proc.returncode == 0 and proc.stdout.startswith("["):
+                # Bytes, not text: a symbol that only looks like an NSString can print garbage,
+                # which means "not a constant" and must not abort the build.
+                proc = subprocess.run([str(exe), fw, sym], capture_output=True)
+                if proc.returncode == 0 and proc.stdout.startswith(b"["):
                     try:
-                        found[sym] = json.loads(proc.stdout)[0]
+                        found[sym] = json.loads(proc.stdout.decode("utf-8"))[0]
                         break
-                    except Exception:
+                    except ValueError:
                         pass
     return found
