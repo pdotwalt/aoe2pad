@@ -380,7 +380,8 @@ static NSSet<UITouch *> *AoeDirectTouches(NSSet<UITouch *> *touches) {
         if (@available(iOS 16.1, *)) if (g.zOffset > 0) pencilAt = now;
         BOOL pencil = pencilAt > 0 && now - pencilAt < 0.15;
         if (g.state == UIGestureRecognizerStateChanged && !pencil) AoeSetHardwareInputMode(YES);
-        if (!(pencil && AoeMapPanActive())) [(AoeGameViewHost *)host dispatchMouse:5 point:pt wheel:0];
+        // Held over the glass by the hand that is not touching, it must not disturb the fingers.
+        if (!pencil || (!AoeContacts.count && !AoeMapPanActive())) [(AoeGameViewHost *)host dispatchMouse:5 point:pt wheel:0];
     }
     for (AoeTrackingRec *rec in self.records.copy) {
         CGRect rect = ((CGRect (*)(id, SEL))objc_msgSend)(rec.area, sel_registerName("rect"));

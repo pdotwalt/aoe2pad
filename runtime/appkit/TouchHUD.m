@@ -303,7 +303,8 @@ static UIColor *AoeGold(CGFloat alpha) { return [UIColor colorWithRed:0.88 green
     CGFloat left = w.safeAreaInsets.left + inset;
     CGFloat right = w.bounds.size.width - w.safeAreaInsets.right - inset;
     CGFloat h = w.bounds.size.height;
-    CGFloat bottom = h * 0.52 + 4 * (AoeKeySize + AoeKeyGap) - (AoeKeySize + AoeKeyGap) / 2;   // where thumbs rest, clear of the HUD
+    // Both end at the same height, where thumbs rest, clear of the game's panel.
+    CGFloat bottom = h * 0.52 + self.selectRail.bounds.size.height / 2;
     self.commandRail.center = CGPointMake(swap ? right : left, bottom - self.commandRail.bounds.size.height / 2);
     self.selectRail.center = CGPointMake(swap ? left : right, h * 0.52);
     self.guide.frame = w.bounds;
@@ -519,9 +520,9 @@ static BOOL AoeHasHoldVariant(AoeRailAction a) { return a >= AoeRailIdle && a <=
         selects ? @[@"rectangle.dashed", @"Drag", @"Draw a selection box."]
                 : @[@"hand.draw", @"Drag", @"Move the map."],
         @[@"hand.pinch", @"Two fingers", @"Move and zoom the map. A tap cancels or deselects."],
-        selects ? @[@"hand.point.up.left", @"Hold", @"Order here in any case: gather point, garrison, drop off."]
+        selects ? @[@"hand.point.up.left", @"Hold", @"Always an order, never a selection: gather point, garrison."]
                 : @[@"rectangle.dashed", @"Hold, then drag", @"Draw a selection box."],
-        selects ? @[] : @[@"hand.point.up.left", @"Hold, then lift", @"Order here in any case: gather point, garrison, drop off."],
+        selects ? @[] : @[@"hand.point.up.left", @"Hold, then lift", @"Always an order, never a selection: gather point, garrison."],
         @[@"person.3", @"Tap twice", @"All units of this kind on screen."],
         @[@"questionmark.circle", @"Rest on a button", @"Read what it does without pressing it."],
         @[@"applepencil", @"Apple Pencil", @"Tap to select or order, drag for a box, squeeze for commands."]];
@@ -553,7 +554,7 @@ static BOOL AoeHasHoldVariant(AoeRailAction a) { return a >= AoeRailIdle && a <=
         [list addArrangedSubview:row];
     }
     UILabel *foot = [UILabel new];
-    foot.text = @"Tap anywhere to play. You find this again under More.";
+    foot.text = @"Tap anywhere to play. This is always there under More.";
     foot.font = [UIFont systemFontOfSize:13];
     foot.textColor = [UIColor colorWithWhite:1 alpha:0.55];
     [list addArrangedSubview:foot];

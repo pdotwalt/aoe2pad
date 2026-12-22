@@ -303,7 +303,9 @@ static void script(void) {
 
     // Without the bridge: same gestures through mouse events.
     check(!AoeBridgeActive(), @"unknown executable: the bridge stays off");
+    double t0 = CACurrentMediaTime();
     onMain(^{ [NSNotificationCenter.defaultCenter postNotificationName:@"AoeMatchActiveDidChange" object:nil]; });
+    [Report appendFormat:@"first build of the rails: %.2f s\n", CACurrentMediaTime() - t0];
     rest(0.2);
     onMain(^{ [Log removeAllObjects]; });
     tap(500, 400);
@@ -317,14 +319,22 @@ static void script(void) {
     balanced(@"fallback drag");
     onMain(^{ [Log removeAllObjects]; });
     f = finger(500, 400);
+    slide(f, 700, 400, 6);
+    lift(f);
+    tap(600, 300);
+    rest(0.8);
+    check(!has(@"down 600,300"), @"fallback: a touch stops the gliding map and clicks nothing");
+    onMain(^{ [Log removeAllObjects]; });
+    f = finger(500, 400);
     slide(f, 560, 400, 6);
+    rest(0.12);
     lift(f);
     tap(600, 300);
     rest(0.8);
     NSString *all = seen();
     check([all rangeOfString:@"down 600,300"].location > [all rangeOfString:@"rup"].location && has(@"down 600,300"),
-          @"fallback: a tap right after a flick waits for the right button");
-    balanced(@"fallback flick + tap");
+          @"fallback: a tap right after a drag waits for the right button");
+    balanced(@"fallback drag + tap");
 
     onMain(^{ buildGame(); });
     rest(0.3);
@@ -501,6 +511,7 @@ static void script(void) {
     check(!has(@"down") && !has(@"order"), @"HUD: sliding off a button cancels");
     fresh(Knight, 0);
     f = finger(W * 0.9, py);
+    rest(0.1);
     check(has(@"down"), @"minimap: jumps on touch");
     slide(f, W * 0.93, py + 10, 5);
     lift(f);
