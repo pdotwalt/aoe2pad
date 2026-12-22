@@ -9,7 +9,7 @@
 
 @interface AoePointerTracker : NSObject <UIGestureRecognizerDelegate>
 @property(nonatomic) CGPoint position;
-@property(nonatomic) NSTimeInterval pinnedUntil;
+@property(nonatomic) BOOL owned;     // a touch map pan drives the pointer
 @property(nonatomic, weak) UIWindow *window;
 @end
 
@@ -18,7 +18,7 @@
     if (gesture.state == UIGestureRecognizerStateCancelled || gesture.state == UIGestureRecognizerStateFailed) return;
     // Ignore Apple Pencil hover-end (UIKit reports 0,0 when tip lifts out of range).
     if ([gesture isKindOfClass:UIHoverGestureRecognizer.class] && gesture.state == UIGestureRecognizerStateEnded) return;
-    if (NSProcessInfo.processInfo.systemUptime < self.pinnedUntil) return;
+    if (self.owned) return;
     CGPoint local = [gesture locationInView:self.window];
     CGPoint global = [self.window convertPoint:local toCoordinateSpace:self.window.screen.coordinateSpace];
     @synchronized(self) {
@@ -50,6 +50,9 @@ void AoeInstallTouchPointer(void) {
                              toCoordinateSpace:window.screen.coordinateSpace];
 
     UILongPressGestureRecognizer *touch = [[UILongPressGestureRecognizer alloc] initWithTarget:AoePointer action:@selector(track:)];
+    // Fingers and Pencil set the pointer through their own mouse events; tracking them here as well
+    // would overwrite the pan anchor and the pinch midpoint.
+    touch.allowedTouchTypes = @[@(UITouchTypeIndirectPointer)];
     touch.minimumPressDuration = 0;
     touch.allowableMovement = CGFLOAT_MAX;
     touch.cancelsTouchesInView = NO;
@@ -79,14 +82,7 @@ void AoeUIKitSetPointerPosition(CGPoint point) {
     @synchronized(AoePointer) { AoePointer.position = point; }
 }
 
-void AoeUIKitPinPointer(CGPoint windowPoint, NSTimeInterval seconds) {
-    if (!AoePointer || !AoePointer.window) return;
-    CGPoint global = [AoePointer.window convertPoint:windowPoint toCoordinateSpace:AoePointer.window.screen.coordinateSpace];
-    @synchronized(AoePointer) {
-        AoePointer.position = global;
-        AoePointer.pinnedUntil = NSProcessInfo.processInfo.systemUptime + seconds;
-    }
-}
+void AoeUIKitSetPointerOwned(BOOL owned) { AoePointer.owned = owned; }
 
 // --- NSEvent ---
 
@@ -107,6 +103,7 @@ void AoeUIKitPinPointer(CGPoint windowPoint, NSTimeInterval seconds) {
 @property(nonatomic, copy) NSString *characters, *charactersIgnoringModifiers;
 @property(nonatomic, getter=isARepeat) BOOL ARepeat;
 @property(nonatomic, strong) id context, trackingArea;
+@property(nonatomic) BOOL deFromTouch;
 @end
 
 @implementation NSEvent
@@ -158,6 +155,15 @@ void AoeUIKitPinPointer(CGPoint windowPoint, NSTimeInterval seconds) {
 - (void)post:(NSEvent *)event atStart:(BOOL)atStart {
     if (!event) return;
     @synchronized(self) {
+        // Touch moves the game has not read yet are merged, so slow frames never build up lag.
+        // Hardware mouse events are always delivered one by one.
+        NSEvent *last = self.events.lastObject;
+        if (!atStart && event.deFromTouch && last.deFromTouch && last.type == event.type &&
+            event.type >= 5 && event.type <= 7 && last.window == event.window) {
+            event.deltaX += last.deltaX;
+            event.deltaY += last.deltaY;
+            [self.events removeLastObject];
+        }
         if (atStart) [self.events insertObject:event atIndex:0];
         else [self.events addObject:event];
     }

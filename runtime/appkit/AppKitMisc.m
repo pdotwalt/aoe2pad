@@ -67,11 +67,14 @@ extern CGPoint AoeUIKitPointerPosition(void);
 }
 @end
 
+#include "CursorContext.h"
+
 // --- NSCursor (renders custom game bitmap cursor when mouse/trackpad is active) ---
 
 @interface NSCursor : NSObject {
     NSImage *_image;
     CGPoint _hotSpot;
+    NSString *_gameName;     // lazily identified, see CursorContext.h
 }
 + (NSCursor *)arrowCursor;
 + (NSCursor *)currentCursor;
@@ -109,6 +112,13 @@ void AoeSetHardwareCursorVisible(BOOL visible) {
     }
     return self;
 }
+- (NSString *)gameName {
+    if (!_gameName) {
+        _gameName = AoeIdentifyCursor([_image CGImageForProposedRect:NULL context:nil hints:nil]);
+        AOE_LOG("cursor identified: %s", _gameName.UTF8String);
+    }
+    return _gameName;
+}
 - (NSImage *)image { return _image; }
 - (CGPoint)hotSpot { return _hotSpot; }
 - (void)updateCursor:(CADisplayLink *)link {
@@ -124,8 +134,8 @@ void AoeSetHardwareCursorVisible(BOOL visible) {
     [AoeCursorView.superview bringSubviewToFront:AoeCursorView];
 }
 - (void)set {
+    @synchronized(NSCursor.class) { AoeCurrentCursor = self; }
     dispatch_async(dispatch_get_main_queue(), ^{
-        @synchronized(NSCursor.class) { AoeCurrentCursor = self; }
         if (!self->_image) { AoeCursorView.hidden = YES; return; }
         UIWindow *w = nil;
         for (UIScene *s in UIApplication.sharedApplication.connectedScenes) {
@@ -154,6 +164,9 @@ void AoeSetHardwareCursorVisible(BOOL visible) {
     });
 }
 @end
+
+NSString *AoeCurrentCursorName(void) { return NSCursor.currentCursor.gameName; }
+NSInteger AoeCurrentCursorKind(void) { return AoeKindForCursorName(AoeCurrentCursorName()); }
 
 void NSBeep(void) {}
 

@@ -1,9 +1,9 @@
 // Hardware-first NSWindow / NSView -> UIKit UIView + CAMetalLayer host.
 // Dual first-class input:
 //   1. Hardware Mouse + Trackpad + Keyboard (GCMouse + UIKit indirect pointer + GCKeyboard)
-//      with ZERO artificial click delay and auto-hiding touch HUD strip.
-//   2. Direct Touch + Apple Pencil (two-finger tap right-click, calibrated 2/3-finger
-//      map drag, pinch zoom, sticky Pencil orders + double-tap/squeeze deselect).
+//      with ZERO artificial click delay and auto-hiding thumb rails.
+//   2. Direct Touch + Apple Pencil: state machine in InputGestures.m, thumb rails and
+//      feedback in TouchHUD.m, math and tap rules in TouchModel.h.
 #import <UIKit/UIKit.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <GameController/GameController.h>
@@ -14,14 +14,15 @@
 #include "AoeCompat.h"
 #include "RenderScale.h"
 #include "HardwareKeyMapping.h"
+#include "TouchModel.h"
 
 @class NSWindow, AoeTrackingController;
 extern id AoeUIKitScreenObject(UIScreen *screen);
 extern void AoeUIKitSetPointerPosition(CGPoint point);
 extern CGPoint AoeUIKitPointerPosition(void);
-extern void AoeUIKitPinPointer(CGPoint windowPoint, NSTimeInterval seconds);
 extern void AoeArmUserPaste(void);
 extern void AoeSetHardwareCursorVisible(BOOL visible);
+static BOOL AoeMapPanActive(void);
 
 @protocol AoeMouseEventProto
 @property(nonatomic) NSUInteger type, modifierFlags;
@@ -29,6 +30,7 @@ extern void AoeSetHardwareCursorVisible(BOOL visible);
 @property(nonatomic) NSTimeInterval timestamp;
 @property(nonatomic) NSInteger windowNumber, buttonNumber, clickCount, eventNumber;
 @property(nonatomic) CGFloat deltaX, deltaY, scrollingDeltaY;
+@property(nonatomic) BOOL deFromTouch;
 @property(nonatomic) float pressure;
 @property(nonatomic, weak) id window;
 @property(nonatomic) unsigned short keyCode;
@@ -88,55 +90,36 @@ static void AoePostKeyEvent(unsigned short macKey, NSString *chars, NSString *pl
     });
 }
 
-static void AoePostVirtualKey(unsigned short macKey, NSString *chars, BOOL pressed) {
-    if (macKey < 128) atomic_store(&AoeVirtualKeyHeld[macKey], pressed ? 1 : 0);
-    AoePostKeyEvent(macKey, chars, chars, 0, pressed);
-}
-
 // --- Shared Touch/Overlay State ---
 
-static BOOL AoeGlobalOrderMode;
 static BOOL AoePencilOrderArmed;
 static BOOL AoeMenuOpen;
 static BOOL AoeMaybeSelected;
 static BOOL AoeHardwarePointerActive;
-static const NSTimeInterval AoeTwoFingerWindow = 0.40;
+static NSUInteger AoeVirtualModifiers;      // held on the thumb rail, added to every mouse event
 
-@interface AoeGameViewHost : UIView <UIGestureRecognizerDelegate>
+#include "TouchHUD.m"
+
+@interface AoeGameViewHost : UIView
 @property(nonatomic, strong) CALayer *gameLayer;
 @property(nonatomic, weak) id originalView;
-@property(nonatomic, strong) UITouch *activeTouch;
+@property(nonatomic, strong) UITouch *activeTouch;      // hardware pointer only
 @property(nonatomic) NSInteger activeClickCount;
 @property(nonatomic) UIEventButtonMask activeButtonMask;
 @property(nonatomic) CGPoint prevPoint;
-@property(nonatomic, strong) UIButton *orderButton;
-@property(nonatomic, strong) NSArray<UIButton *> *shortcutButtons;
-@property(nonatomic) BOOL pendingDefer, pendingIsPencil, dragging, forceSecondary, overrideActive;
-@property(nonatomic) CGPoint startPoint, overridePoint;
-@property(nonatomic) NSTimeInterval startTime, lastDragSent, lastClickTime;
-@property(nonatomic) CGPoint lastClickPoint;
-@property(nonatomic) NSInteger lastClickCount;
-@property(nonatomic, strong) NSTimer *zoomTimer;
-@property(nonatomic, weak) UIGestureRecognizer *zoomPinch, *mapPan;
-@property(nonatomic) BOOL twoFingerCandidate, twoFingerFailed;
-@property(nonatomic) CGPoint twoFingerPoint;
-@property(nonatomic) NSTimeInterval twoFingerStart;
-@property(nonatomic) NSUInteger twoFingerCount;
-@property(nonatomic, strong) NSMutableDictionary<NSValue *, NSValue *> *twoFingerStarts;
 - (void)refreshSideStripVisibility;
-- (void)refreshOrderButton;
 - (void)dispatchMouse:(NSUInteger)type point:(CGPoint)point wheel:(CGFloat)wheel;
 @end
 
 @interface AoeGameViewHost (Gestures)
 - (void)installGestures;
+- (void)directTouchesBegan:(NSSet<UITouch *> *)touches;
+- (void)directTouchesMoved:(NSSet<UITouch *> *)touches;
+- (void)directTouchesEnded:(NSSet<UITouch *> *)touches cancelled:(BOOL)cancelled;
+- (void)abortDirectTouch;
 @end
 
 static NSHashTable<AoeGameViewHost *> *AoeHosts;
-
-static void AoeRefreshAllOrderButtons(void) {
-    for (AoeGameViewHost *h in AoeHosts.allObjects) [h refreshOrderButton];
-}
 
 static void AoeSetHardwareInputMode(BOOL hwActive) {
     if (AoeHardwarePointerActive == hwActive) return;
@@ -205,7 +188,6 @@ static void AoeInstallHardwareControllers(void) {
     if ((self = [super initWithFrame:frame])) {
         if (!AoeHosts) AoeHosts = [NSHashTable weakObjectsHashTable];
         [AoeHosts addObject:self];
-        [self buildSideStrip];
         [self installGestures];
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshSideStripVisibility)
                                                    name:@"AoeMatchActiveDidChange" object:nil];
@@ -216,99 +198,10 @@ static void AoeInstallHardwareControllers(void) {
     [NSNotificationCenter.defaultCenter removeObserver:self];
 }
 
-- (void)buildSideStrip {
-    _orderButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_orderButton addTarget:self action:@selector(toggleOrderMode:) forControlEvents:UIControlEventTouchUpInside];
-    [self addSubview:_orderButton];
-
-    NSArray *titles = @[@"IDLE", @"TOWN", @"ZOOM +", @"ZOOM −", @"MENU"];
-    NSMutableArray<UIButton *> *arr = [NSMutableArray array];
-    for (NSUInteger i = 0; i < titles.count; i++) {
-        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-        b.tag = (NSInteger)i;
-        [b setTitle:titles[i] forState:UIControlStateNormal];
-        [b addTarget:self action:@selector(tapShortcut:) forControlEvents:UIControlEventTouchUpInside];
-        if (i == 2 || i == 3) {
-            [b addTarget:self action:@selector(zoomHoldBegan:) forControlEvents:UIControlEventTouchDown];
-            [b addTarget:self action:@selector(zoomHoldEnded:)
-                forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
-        }
-        [self addSubview:b];
-        [arr addObject:b];
-    }
-    _shortcutButtons = arr;
-
-    for (UIButton *b in [@[_orderButton] arrayByAddingObjectsFromArray:arr]) {
-        [b setTitleColor:[UIColor colorWithRed:0.98 green:0.85 blue:0.56 alpha:1] forState:UIControlStateNormal];
-        b.backgroundColor = [UIColor colorWithRed:0.38 green:0.055 blue:0.035 alpha:0.92];
-        b.layer.borderColor = [UIColor colorWithRed:0.75 green:0.55 blue:0.23 alpha:1].CGColor;
-        b.layer.borderWidth = 1.5;
-        b.layer.cornerRadius = 3;
-        b.titleLabel.font = [UIFont fontWithName:@"Georgia-Bold" size:13] ?: [UIFont boldSystemFontOfSize:13];
-    }
-    [self refreshOrderButton];
-    [self refreshSideStripVisibility];
-}
-
 - (void)refreshSideStripVisibility {
-    // Only show touch shortcuts inside an active match (never on boot/loading or main menu),
-    // and auto-hide when using hardware mouse/keyboard unless forced on in Settings.
-    BOOL forceShow = [NSUserDefaults.standardUserDefaults boolForKey:@"Aoe2PadAlwaysShowTouchStrip"];
-    BOOL inMatch = AoeMatchActive();
-    BOOL hide = !inMatch || (AoeHardwarePointerActive && !forceShow);
-    self.orderButton.hidden = hide;
-    for (UIButton *b in self.shortcutButtons) b.hidden = hide;
-}
-
-- (void)refreshOrderButton {
-    [self.orderButton setTitle:(AoeGlobalOrderMode ? @"CANCEL" : @"R-CLICK") forState:UIControlStateNormal];
-}
-
-- (void)toggleOrderMode:(UIButton *)sender {
-    (void)sender;
-    AoeGlobalOrderMode = !AoeGlobalOrderMode;
-    AoeRefreshAllOrderButtons();
-}
-
-- (void)zoomHoldBegan:(UIButton *)b {
-    CGFloat wheel = (b.tag == 2) ? 1 : -1;
-    CGPoint c = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
-    [self dispatchMouse:22 point:c wheel:wheel];
-    [self.zoomTimer invalidate];
-    __weak AoeGameViewHost *weakSelf = self;
-    self.zoomTimer = [[NSTimer alloc] initWithFireDate:[NSDate dateWithTimeIntervalSinceNow:0.30]
-                                              interval:0.10 repeats:YES block:^(NSTimer *t) {
-        AoeGameViewHost *h = weakSelf;
-        if (!h) { [t invalidate]; return; }
-        [h dispatchMouse:22 point:c wheel:wheel];
-    }];
-    [NSRunLoop.mainRunLoop addTimer:self.zoomTimer forMode:NSRunLoopCommonModes];
-}
-- (void)zoomHoldEnded:(UIButton *)b { (void)b; [self.zoomTimer invalidate]; self.zoomTimer = nil; }
-
-- (void)tapShortcut:(UIButton *)b {
-    if (b.tag == 2 || b.tag == 3) return;
-    if (b.tag == 4 && AoeMenuOpen) {
-        AoeMenuOpen = NO;
-        AoeGlobalOrderMode = NO;
-        AoeRefreshAllOrderButtons();
-        AoePostVirtualKey(53, @"\e", YES);
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-            AoePostVirtualKey(53, @"\e", NO);
-        });
-        return;
-    }
-    if (b.tag == 4) AoeMenuOpen = YES;
-    unsigned short key = (b.tag == 0) ? 47 : (b.tag == 1) ? 4 : 109; // '.' / 'h' / F10
-    NSString *ch = (b.tag == 0) ? @"." : (b.tag == 1) ? @"h" : @"\uF70D";
-    AoeGlobalOrderMode = NO;
-    AoeRefreshAllOrderButtons();
-    AoePencilOrderArmed = (b.tag == 0 || b.tag == 1);
-    if (b.tag == 0 || b.tag == 1) AoeMaybeSelected = YES;
-    AoePostVirtualKey(key, ch, YES);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-        AoePostVirtualKey(key, ch, NO);
-    });
+    // Rails appear only inside a match, and hide while a hardware mouse/keyboard is in use
+    // unless forced on in Settings.
+    if (self.window) [AoeTouchHUD.shared refreshInWindow:self.window];
 }
 
 - (BOOL)canBecomeFirstResponder { return YES; }
@@ -343,6 +236,8 @@ static void AoeInstallHardwareControllers(void) {
         ev.deltaY = wheel;
         ev.scrollingDeltaY = wheel;
     }
+    ev.modifierFlags = AoeVirtualModifiers;
+    ev.deFromTouch = !AoeHardwarePointerActive;
     static NSInteger seq = 0;
     ev.eventNumber = ++seq;
 
@@ -350,261 +245,72 @@ static void AoeInstallHardwareControllers(void) {
     ((void (*)(id, SEL, id, BOOL))objc_msgSend)(app, sel_registerName("postEvent:atStart:"), ev, NO);
 }
 
-- (void)sendTouchMouse:(NSUInteger)type touch:(UITouch *)touch cancelled:(BOOL)cancelled {
-    BOOL secondary = (self.forceSecondary || AoeGlobalOrderMode ||
-                      (self.activeButtonMask & UIEventButtonMaskSecondary)) &&
-                     (type == 1 || type == 2 || type == 6);
+// --- ZERO-LATENCY HARDWARE MOUSE / TRACKPAD PATH ---
+
+- (void)sendPointer:(NSUInteger)type touch:(UITouch *)touch cancelled:(BOOL)cancelled {
+    BOOL secondary = (self.activeButtonMask & UIEventButtonMaskSecondary) != 0;
     NSUInteger evType = (type == 1) ? (secondary ? 3 : 1) :
                         (type == 2) ? (secondary ? 4 : 2) :
                         (type == 6) ? (secondary ? 7 : 6) : type;
-    CGPoint pt = cancelled ? CGPointMake(-100, -100) :
-                 self.overrideActive ? [self convertPoint:self.overridePoint fromView:self.window] :
-                 [touch locationInView:self];
-    [self dispatchMouse:evType point:pt wheel:0];
+    [self dispatchMouse:evType point:cancelled ? CGPointMake(-100, -100) : [touch locationInView:self] wheel:0];
 }
 
-- (NSSet<UITouch *> *)mapTouches:(UIEvent *)event {
-    return [event.allTouches objectsPassingTest:^BOOL(UITouch *t, BOOL *stop) {
+static NSSet<UITouch *> *AoeDirectTouches(NSSet<UITouch *> *touches) {
+    return [touches objectsPassingTest:^BOOL(UITouch *t, BOOL *stop) {
         (void)stop;
-        return t.view && [t.view isDescendantOfView:self] && ![t.view isKindOfClass:UIControl.class];
+        return t.type != UITouchTypeIndirectPointer;
     }];
-}
-
-- (BOOL)mapTouchesAllUp:(UIEvent *)event {
-    for (UITouch *t in [self mapTouches:event]) {
-        if (t.phase != UITouchPhaseEnded && t.phase != UITouchPhaseCancelled) return NO;
-    }
-    return YES;
-}
-
-- (BOOL)pointInHUD:(CGPoint)windowPoint {
-    CGPoint local = [self convertPoint:windowPoint fromView:self.window];
-    CGFloat h = self.bounds.size.height;
-    return local.y < h * 0.05 || local.y > h * 0.83;
-}
-
-- (void)commitDeferredPress {
-    self.pendingDefer = NO;
-    self.dragging = YES;
-    self.activeClickCount = 1;
-    self.overrideActive = YES;
-    self.overridePoint = self.startPoint;
-    [self sendTouchMouse:5 touch:self.activeTouch cancelled:NO];
-    [self sendTouchMouse:1 touch:self.activeTouch cancelled:NO];
-    self.overrideActive = NO;
-}
-
-- (void)sendDeferredClick:(BOOL)secondary {
-    UITouch *touch = self.activeTouch;
-    CGPoint pt = self.startPoint;
-    AoeUIKitPinPointer(pt, 0.15);
-    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
-    BOOL repeat = !secondary && self.lastClickCount > 0 && (now - self.lastClickTime) <= 0.3 &&
-                  hypot(pt.x - self.lastClickPoint.x, pt.y - self.lastClickPoint.y) < 10.0;
-    NSInteger clicks = repeat ? (self.lastClickCount + 1) : 1;
-    self.lastClickCount = secondary ? 0 : clicks;
-    self.lastClickTime = now;
-    self.lastClickPoint = pt;
-
-    self.activeClickCount = clicks;
-    self.overrideActive = YES;
-    self.overridePoint = pt;
-    self.forceSecondary = secondary;
-    [self sendTouchMouse:5 touch:touch cancelled:NO];
-    [self sendTouchMouse:1 touch:touch cancelled:NO];
-    self.overrideActive = NO;
-    self.forceSecondary = NO;
-    // Brief 35ms release so polled engine frames always observe the synthetic tap.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 35 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-        self.activeClickCount = clicks;
-        self.overrideActive = YES;
-        self.overridePoint = pt;
-        self.forceSecondary = secondary;
-        [self sendTouchMouse:2 touch:touch cancelled:NO];
-        self.overrideActive = NO;
-        self.forceSecondary = NO;
-    });
 }
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     UITouch *first = touches.anyObject;
-    // --- ZERO-LATENCY HARDWARE MOUSE / TRACKPAD PATH ---
     if (first.type == UITouchTypeIndirectPointer) {
+        [self abortDirectTouch];
         AoeSetHardwareInputMode(YES);
         self.activeTouch = first;
         self.activeClickCount = MAX((NSInteger)first.tapCount, 1);
         self.activeButtonMask = event.buttonMask;
-        self.pendingDefer = NO;
-        self.dragging = NO;
-        [self sendTouchMouse:5 touch:first cancelled:NO];
-        [self sendTouchMouse:1 touch:first cancelled:NO];
+        [self sendPointer:5 touch:first cancelled:NO];
+        [self sendPointer:1 touch:first cancelled:NO];
         return;
     }
-
-    // --- DIRECT TOUCH & APPLE PENCIL PATH ---
+    if (self.activeTouch) return;       // a mouse button is down
     AoeSetHardwareInputMode(NO);
-    NSSet<UITouch *> *mapT = [self mapTouches:event];
-    BOOL allFingers = YES;
-    for (UITouch *t in mapT) if (t.type != UITouchTypeDirect) allFingers = NO;
-
-    if (allFingers && mapT.count >= 2 && !self.twoFingerCandidate &&
-        (event.timestamp - (self.activeTouch ? self.startTime : event.timestamp)) < AoeTwoFingerWindow &&
-        (!self.activeTouch || self.pendingDefer || !AoeMatchActive())) {
-        self.twoFingerCandidate = YES;
-        self.twoFingerFailed = NO;
-        self.twoFingerCount = mapT.count;
-        self.twoFingerStart = self.activeTouch ? self.startTime : event.timestamp;
-        self.twoFingerPoint = [(self.activeTouch ?: first) locationInView:self.window];
-        self.twoFingerStarts = [NSMutableDictionary dictionary];
-        for (UITouch *t in mapT) {
-            self.twoFingerStarts[[NSValue valueWithNonretainedObject:t]] = [NSValue valueWithCGPoint:[t locationInView:self.window]];
-        }
-        if (self.activeTouch && self.pendingDefer) {
-            self.pendingDefer = NO;
-        } else if (self.activeTouch) {
-            [self sendTouchMouse:6 touch:self.activeTouch cancelled:YES];
-            [self sendTouchMouse:2 touch:self.activeTouch cancelled:YES];
-        }
-        self.dragging = NO;
-        self.activeTouch = nil;
-        return;
-    }
-    if (self.twoFingerCandidate) {
-        self.twoFingerCount = MAX(self.twoFingerCount, mapT.count);
-        return;
-    }
-    if (self.activeTouch) return;
-
-    self.activeTouch = first;
-    self.startTime = first.timestamp;
-    self.activeClickCount = MAX((NSInteger)first.tapCount, 1);
-    self.activeButtonMask = event.buttonMask;
-    self.pendingDefer = NO;
-    self.dragging = NO;
-
-    BOOL pencil = (first.type == UITouchTypePencil);
-    if (!AoeGlobalOrderMode && AoeMatchActive()) {
-        self.pendingDefer = YES;
-        self.pendingIsPencil = pencil;
-        self.startPoint = [first locationInView:self.window];
-        [self sendTouchMouse:5 touch:first cancelled:NO];
-        if (!pencil) {
-            UITouch *t = first;
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(AoeTwoFingerWindow * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{
-                if (self.pendingDefer && self.activeTouch == t) [self commitDeferredPress];
-            });
-        }
-        return;
-    }
-    [self sendTouchMouse:5 touch:first cancelled:NO];
-    [self sendTouchMouse:1 touch:first cancelled:NO];
+    [self directTouchesBegan:touches];
 }
 
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
-    if (self.twoFingerCandidate) {
-        for (UITouch *t in touches) {
-            NSValue *s = self.twoFingerStarts[[NSValue valueWithNonretainedObject:t]];
-            CGPoint a = s.CGPointValue, b = [t locationInView:self.window];
-            if (s && hypot(b.x - a.x, b.y - a.y) > 28) self.twoFingerFailed = YES;
-        }
-        return;
+    if (self.activeTouch && [touches containsObject:self.activeTouch]) {
+        [self sendPointer:6 touch:self.activeTouch cancelled:NO];
     }
-    if (self.pendingDefer && self.activeTouch && [touches containsObject:self.activeTouch]) {
-        CGPoint now = [self.activeTouch locationInView:self.window];
-        if (hypot(now.x - self.startPoint.x, now.y - self.startPoint.y) < 8.0) {
-            [self sendTouchMouse:5 touch:self.activeTouch cancelled:NO];
-            return;
-        }
-        [self commitDeferredPress];
-    }
-    if (!self.activeTouch || ![touches containsObject:self.activeTouch]) return;
-    // Coalesce high-rate Pencil/touch drags to 120 Hz (never lag behind M4 display).
-    NSTimeInterval now = self.activeTouch.timestamp;
-    if (self.activeTouch.type != UITouchTypeIndirectPointer && (now - self.lastDragSent) < (1.0 / 120.0)) return;
-    self.lastDragSent = now;
-    [self sendTouchMouse:6 touch:self.activeTouch cancelled:NO];
+    NSSet *direct = AoeDirectTouches(touches);
+    if (direct.count) [self directTouchesMoved:direct];
 }
 
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    if (self.twoFingerCandidate) {
-        if (![self mapTouchesAllUp:event]) return;
-        NSTimeInterval held = event.timestamp - self.twoFingerStart;
-        BOOL order = !self.twoFingerFailed && self.twoFingerCount == 2 && held < 0.9;
-        self.twoFingerCandidate = NO;
-        self.twoFingerStarts = nil;
-        if (order) {
-            AoeMenuOpen = NO;
-            self.startPoint = self.twoFingerPoint;
-            self.activeTouch = touches.anyObject;
-            [self sendDeferredClick:YES];
-            self.activeTouch = nil;
-            AoeGlobalOrderMode = NO;
-            AoeRefreshAllOrderButtons();
-        }
-        return;
-    }
-    if (self.pendingDefer && self.activeTouch && [touches containsObject:self.activeTouch]) {
-        BOOL hud = [self pointInHUD:self.startPoint];
-        NSTimeInterval held = self.activeTouch.timestamp - self.startTime;
-        BOOL order = NO;
-        if (!self.pendingIsPencil) {
-            AoePencilOrderArmed = NO;
-        } else if (hud || held >= 0.45) {
-            AoePencilOrderArmed = NO;
-        } else if (AoePencilOrderArmed) {
-            order = YES;
-        } else {
-            AoePencilOrderArmed = YES;
-        }
-        if (order) AoeMenuOpen = NO;
-        else if (!hud) AoeMaybeSelected = YES;
-        [self sendDeferredClick:order];
-        self.pendingDefer = NO;
-        self.activeTouch = nil;
-        return;
-    }
-    if (self.dragging && self.activeTouch && [touches containsObject:self.activeTouch]) {
-        self.dragging = NO;
-        NSTimeInterval held = self.activeTouch.timestamp - self.startTime;
-        CGPoint end = [self.activeTouch locationInView:self.window];
-        BOOL box = hypot(end.x - self.startPoint.x, end.y - self.startPoint.y) >= 8.0;
-        AoePencilOrderArmed = box ? (self.pendingIsPencil && ![self pointInHUD:self.startPoint])
-                                  : (held < 0.45 && AoePencilOrderArmed);
-        if (box) { AoeMenuOpen = NO; AoeMaybeSelected = YES; }
-    }
+    (void)event;
     if (self.activeTouch && [touches containsObject:self.activeTouch]) {
-        CGPoint finalPt = [self.activeTouch locationInView:self];
-        if (hypot(finalPt.x - self.prevPoint.x, finalPt.y - self.prevPoint.y) > 1.0) {
-            [self sendTouchMouse:6 touch:self.activeTouch cancelled:NO];
+        CGPoint end = [self.activeTouch locationInView:self];
+        if (hypot(end.x - self.prevPoint.x, end.y - self.prevPoint.y) > 1.0) {
+            [self sendPointer:6 touch:self.activeTouch cancelled:NO];
         }
-        [self sendTouchMouse:2 touch:self.activeTouch cancelled:NO];
+        [self sendPointer:2 touch:self.activeTouch cancelled:NO];
         self.activeTouch = nil;
-        if (AoeGlobalOrderMode) {
-            AoeGlobalOrderMode = NO;
-            AoeRefreshAllOrderButtons();
-        }
     }
+    NSSet *direct = AoeDirectTouches(touches);
+    if (direct.count) [self directTouchesEnded:direct cancelled:NO];
 }
 
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    if (self.twoFingerCandidate) {
-        if ([self mapTouchesAllUp:event]) { self.twoFingerCandidate = NO; self.twoFingerStarts = nil; }
-        return;
-    }
-    if (self.pendingDefer && self.activeTouch && [touches containsObject:self.activeTouch]) {
-        self.pendingDefer = NO;
-        self.activeTouch = nil;
-        return;
-    }
-    self.dragging = NO;
+    (void)event;
     if (self.activeTouch && [touches containsObject:self.activeTouch]) {
-        [self sendTouchMouse:6 touch:self.activeTouch cancelled:YES];
-        [self sendTouchMouse:2 touch:self.activeTouch cancelled:YES];
+        [self sendPointer:6 touch:self.activeTouch cancelled:YES];
+        [self sendPointer:2 touch:self.activeTouch cancelled:YES];
         self.activeTouch = nil;
-        if (AoeGlobalOrderMode) { AoeGlobalOrderMode = NO; AoeRefreshAllOrderButtons(); }
     }
+    NSSet *direct = AoeDirectTouches(touches);
+    if (direct.count) [self directTouchesEnded:direct cancelled:YES];
 }
 
 - (void)layoutSubviews {
@@ -625,17 +331,7 @@ static void AoeInstallHardwareControllers(void) {
         }
         [CATransaction commit];
     }
-    if (self.orderButton) {
-        CGFloat w = 74, h = 42, gap = 8;
-        CGFloat x = CGRectGetMaxX(self.bounds) - self.safeAreaInsets.right - w - 12;
-        CGFloat y = CGRectGetMidY(self.bounds) - (6 * h + 5 * gap) / 2.0;
-        NSArray *btns = [@[self.orderButton] arrayByAddingObjectsFromArray:self.shortcutButtons];
-        for (NSUInteger i = 0; i < btns.count; i++) {
-            UIButton *b = btns[i];
-            b.frame = CGRectMake(x, y + i * (h + gap), w, h);
-            [self bringSubviewToFront:b];
-        }
-    }
+    [AoeTouchHUD.shared layout];
 }
 @end
 
@@ -660,8 +356,14 @@ static void AoeInstallHardwareControllers(void) {
     BOOL ended = (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled);
     // Indirect mouse/trackpad hover feeds live mouseMoved: events at 120 Hz for tooltips & edge scroll.
     if (!ended && [host isKindOfClass:AoeGameViewHost.class]) {
-        if (g.state == UIGestureRecognizerStateChanged) AoeSetHardwareInputMode(YES);
-        [(AoeGameViewHost *)host dispatchMouse:5 point:pt wheel:0];
+        // A hovering Pencil reports a height; a mouse never does. The Pencil previews the hover
+        // but must not switch the touch controls off.
+        static NSTimeInterval pencilAt;
+        NSTimeInterval now = CACurrentMediaTime();
+        if (@available(iOS 16.1, *)) if (g.zOffset > 0) pencilAt = now;
+        BOOL pencil = pencilAt > 0 && now - pencilAt < 0.15;
+        if (g.state == UIGestureRecognizerStateChanged && !pencil) AoeSetHardwareInputMode(YES);
+        if (!(pencil && AoeMapPanActive())) [(AoeGameViewHost *)host dispatchMouse:5 point:pt wheel:0];
     }
     for (AoeTrackingRec *rec in self.records.copy) {
         CGRect rect = ((CGRect (*)(id, SEL))objc_msgSend)(rec.area, sel_registerName("rect"));
@@ -1024,7 +726,6 @@ static UIView *AoeHostForView(id v) {
     [self.deSubviews addObject:v];
     UIView *h = AoeHostForView(v);
     if (h) [self.deHost addSubview:h];
-    if (self.deHost.orderButton) [self.deHost bringSubviewToFront:self.deHost.orderButton];
 }
 - (void)removeFromSuperview {
     [self.superview.deSubviews removeObjectIdenticalTo:self];
