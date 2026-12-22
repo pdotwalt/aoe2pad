@@ -1,6 +1,7 @@
 #pragma once
-// Pure-C math and decisions behind the native touch controls (no UIKit, unit-tested in
-// tests/test_touch_model.py).
+// Pure-C math and decisions for touch without the game bridge, where the map moves by holding
+// the right mouse button (no UIKit, unit-tested in tests/test_touch_model.py). The camera of the
+// bridge is in TouchCamera.h.
 //
 // Camera model of AoE2:DE's right-drag scroll, per frame:
 //   d  = (pointer - press) / view width            (y is stretched by 16:9 / view aspect)
@@ -123,7 +124,7 @@ static inline double AoeZoomNotches(double zoom, double ratio) {
     return zoom * (ratio - 1.0) / AOE_ZOOM_STEP * 1.2;
 }
 
-// --- What a tap means ---
+// --- What a tap means, judged by the game's cursor ---
 
 typedef enum {
     AoeCursorUnknown,   // not identified: never guess an order
@@ -135,16 +136,9 @@ typedef enum {
 
 typedef struct {
     AoeCursorKind cursor;
-    bool smartTap;       // user option
     bool commandPending; // a HUD/rail command was just chosen
-    bool orderHeld;      // ORDER key held or latched
-    bool pencilArmed;    // Pencil has selected something
 } AoeTapInput;
 
 static inline bool AoeTapIsOrder(AoeTapInput in) {
-    if (in.cursor == AoeCursorTargeting) return false;
-    if (in.orderHeld) return true;
-    if (in.commandPending) return false;
-    if (in.smartTap && in.cursor == AoeCursorContext) return true;
-    return in.pencilArmed;
+    return in.cursor == AoeCursorContext && !in.commandPending;
 }

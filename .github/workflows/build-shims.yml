@@ -47,3 +47,22 @@ jobs:
           name: aoe2pad-delta
           path: dist/aoe2pad-delta.tgz
           retention-days: 7
+
+  touch-simulator:
+    runs-on: ${{ github.event.inputs.runner || 'macos-15-intel' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Drive the touch controls in an iPad simulator
+        run: bash tests/simulator/run.sh touch-harness
+
+      - name: Upload report and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: touch-harness
+          path: |
+            touch-harness/*.txt
+            touch-harness/*.log
+            touch-harness/*.png
+          retention-days: 7

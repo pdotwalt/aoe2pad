@@ -84,6 +84,7 @@ def main() -> int:
         ROOT / "runtime/common/BenchmarkHarness.m",
         ROOT / "runtime/appkit/AppLifecycle.m",
         ROOT / "runtime/appkit/WindowViewHost.m",
+        ROOT / "runtime/appkit/GameBridge.m",
         ROOT / "runtime/appkit/ScreenCompat.m",
         ROOT / "runtime/appkit/EventCompat.m",
         ROOT / "runtime/appkit/AppKitMisc.m",

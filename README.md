@@ -13,7 +13,10 @@ Run Feral Interactive's native Apple Silicon macOS build of **Age of Empires II:
   - In-memory read-only `DataTreeIndex` solves case-sensitive APFS and cuts ~2.2M startup `stat()` calls to ~55k.
 - **Dual First-Class Controls (Mouse + Keyboard AND Touch + Apple Pencil):**
   - **Mouse / Trackpad / Keyboard:** Zero-latency click/drag/right-click/scroll-zoom (`UITouchTypeIndirectPointer` + `GCMouse` middle-click + `GCKeyboard` full hotkeys), no artificial 100 ms click hold. Thumb rails auto-hide whenever hardware mouse/keyboard is active.
-  - **Touch / Apple Pencil:** Tap selects, or orders when the game's own cursor shows a target; hold does the opposite; drag box-selects at once. Two fingers pan at 120 Hz with momentum, pinch to zoom, or tap to order. Pencil taps order after a selection, double-tap / squeeze deselects. Thumb rails hold Order, Queue, Attack-move, Stop, Idle, Town, Army and control groups.
+  - **Touch:** Tap to select or order: the game itself decides what a tap means. Drag to move the map (it stays under your finger, with momentum), pinch to zoom continuously, hold and drag to draw a box, double-tap for all units of a kind, tap with two fingers to cancel or deselect. New buildings follow the finger and are placed on lift; walls are drawn.
+  - **Apple Pencil:** Tap like a finger, drag to draw a box, double-tap to cancel or deselect, squeeze for a palette of orders.
+  - **Thumb rails** show only what fits the selection (attack, patrol, garrison, stop, turn, queue, cancel) next to idle villager, town center, army and control groups. The iPad keyboard opens for the game's text fields.
+  - **How touch reaches the game:** `runtime/appkit/GameBridge*` replaces two entries of the game view's method table in memory (nothing on disk) and moves the camera through the game's own functions. The addresses belong to one game build, checked by its `LC_UUID`; with any other build, after two failed starts, or with *Direct control* off, touch falls back to plain mouse events (`TouchFallback.m`).
 - **Hardened Dual-Mode Steam Online Multiplayer:**
   - **Standalone Mode (Default, online & offline):** Runs Valve's genuine `steamclient.dylib` in-process with a native 50-line Mach `com.valvesoftware.steam.ipctool` responder (no retargeted `ipcserver` binary, no hardcoded offsets), neutral configurable device name (`"MacBook"`), and Breakpad/crashhandler telemetry silenced so iPad crash dumps are never uploaded to Valve.
   - **Stock MacBook Neo Relay Mode (Optional, lowest ban risk at home/Tailscale):** Toggle **Use Stock MacBook Neo Relay** in iPad Settings and run `scripts/aoe2pad.sh relay` on your MacBook Neo — Valve only ever talks to 100% unmodified macOS Steam.
@@ -54,3 +57,5 @@ Then toggle **Use Stock MacBook Neo Relay** on in **iPad Settings → AoE2Pad**.
 ```sh
 python3 -m unittest discover -s tests -v
 ```
+
+On a Mac with Xcode, `bash tests/simulator/run.sh` drives the touch controls in an iPad simulator against a stand-in game and leaves a report and screenshots in `build/touch-harness`.

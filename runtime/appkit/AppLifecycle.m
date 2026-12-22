@@ -8,6 +8,7 @@
 #include "AoeCompat.h"
 
 extern void AoeInstallTouchPointer(void);
+extern void AoeInstallGameBridge(void);
 extern void AoeInstallNativeViewCompatibility(void);
 extern void AoeUpdateVisibleGameWindows(void);
 extern void AoeBeginCleanProcessExit(void) __attribute__((weak_import));
@@ -215,6 +216,7 @@ void AoeInvokeOriginalLaunchAfterUIKitReady(void) {
     atomic_store(&AoeAppLoopRunning, true);
     AoeInstallNativeViewCompatibility();
     AoeInstallTouchPointer();
+    AoeInstallGameBridge();
     NSApplication *app = AoeCreateOriginalApplication();
     app.delegate = app;
     AOE_LOG("Invoking Feral applicationDidFinishLaunching: on %s", class_getName(app.class));

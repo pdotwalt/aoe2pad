@@ -13,6 +13,7 @@ PROGRAM = r"""
 #include <stdio.h>
 #include <stdlib.h>
 #include "TouchModel.h"
+int camera(void);
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); return 1; } } while (0)
 
 typedef struct { double gate, x, y, releasedAt; bool scrollingAtRelease; } Game;
@@ -88,17 +89,109 @@ int main(void) {
     CHECK(AoeZoomNotches(1, 1.2) > 0 && AoeZoomNotches(1, 0.8) < 0);
     CHECK(AoeZoomNotches(2, 1.1) > AoeZoomNotches(1, 1.1));
 
-    // Tap rules.
-    AoeTapInput t = { .cursor = AoeCursorNeutral, .smartTap = true };
-    CHECK(!AoeTapIsOrder(t));
-    t.cursor = AoeCursorContext;   CHECK(AoeTapIsOrder(t));
-    t.smartTap = false;            CHECK(!AoeTapIsOrder(t));
-    t.smartTap = true; t.commandPending = true; CHECK(!AoeTapIsOrder(t));
-    t.orderHeld = true;            CHECK(AoeTapIsOrder(t));
-    t.cursor = AoeCursorTargeting; CHECK(!AoeTapIsOrder(t));
-    t = (AoeTapInput){ .cursor = AoeCursorUnknown, .smartTap = true };
-    CHECK(!AoeTapIsOrder(t));
-    t.pencilArmed = true;          CHECK(AoeTapIsOrder(t));
+    // Tap rules without the bridge.
+    CHECK(!AoeTapIsOrder((AoeTapInput){ .cursor = AoeCursorNeutral }));
+    CHECK(AoeTapIsOrder((AoeTapInput){ .cursor = AoeCursorContext }));
+    CHECK(!AoeTapIsOrder((AoeTapInput){ .cursor = AoeCursorContext, .commandPending = true }));
+    CHECK(!AoeTapIsOrder((AoeTapInput){ .cursor = AoeCursorTargeting }));
+    CHECK(!AoeTapIsOrder((AoeTapInput){ .cursor = AoeCursorUnknown }));
+
+    return camera();
+}
+"""
+
+CAMERA = r"""
+#include <stdio.h>
+#include "TouchCamera.h"
+#define CHECK(c) do { if (!(c)) { printf("FAIL camera line %d: %s\n", __LINE__, #c); return 1; } } while (0)
+
+// Stands in for the game: keeps the camera on a 120 x 120 map.
+static AoeCamView clamped(AoeCamView v) {
+    v.x = fmin(fmax(v.x, 0), 119.5);
+    v.y = fmin(fmax(v.y, 0), 119.5);
+    return v;
+}
+static AoeVec shown(AoeVec tile, AoeCamView v) {
+    AoeVec p = AoePixelsFor((AoeVec){ tile.x - v.x, tile.y - v.y }, v.tw);
+    return (AoeVec){ p.x + v.w / 2, p.y + v.h / 2 };
+}
+static bool step(AoeCam *c, AoeCamInput *in, AoeCamView *v, double now) {
+    AoeCamView w = *v;
+    if (!AoeCamStep(c, in, &w, now)) return false;
+    *v = clamped(w);
+    AoeCamSettle(c, in, v);
+    return true;
+}
+
+int camera(void) {
+    AoeVec r = AoeTilesFor(AoePixelsFor((AoeVec){ 3.25, -1.5 }, 77), 77);
+    CHECK(fabs(r.x - 3.25) < 1e-9 && fabs(r.y + 1.5) < 1e-9);
+
+    // The point under the fingers stays there, whatever they do.
+    AoeCam c = {0};
+    AoeCamView v = { 60, 60, 192, 144, 240, 2400, 1800 };
+    AoeCamInput in = { .grab = 1, .held = true, .at = { 0.3, 0.6 }, .scale = 1 };
+    CHECK(!step(&c, &in, &v, 1));
+    AoeVec at = { 0.3 * v.w, 0.6 * v.h }, d = AoeTilesFor((AoeVec){ at.x - v.w / 2, at.y - v.h / 2 }, v.tw);
+    AoeVec tile = { v.x + d.x, v.y + d.y };
+    for (int i = 1; i < 50; i++) {
+        in.at = (AoeVec){ 0.3 + 0.005 * i, 0.6 - 0.006 * i };
+        in.scale = 1 + 0.004 * i;
+        CHECK(step(&c, &in, &v, 1 + i / 120.0));
+        AoeVec p = shown(tile, v);
+        CHECK(fabs(p.x - in.at.x * v.w) < 0.01 && fabs(p.y - in.at.y * v.h) < 0.01);
+    }
+    // A finger joins: nothing moves until the fingers do.
+    AoeCamView before = v;
+    in.grab = 2; in.at = (AoeVec){ 0.7, 0.2 }; in.scale = 1;
+    CHECK(!step(&c, &in, &v, 2) && v.x == before.x && v.y == before.y && v.tw == before.tw);
+    CHECK(!step(&c, &in, &v, 2.1));
+
+    // Past the zoom limit the way back starts at once.
+    in.scale = 5; step(&c, &in, &v, 2.2);
+    CHECK(v.tw == v.twMax);
+    in.scale = 4.8; step(&c, &in, &v, 2.3);
+    CHECK(v.tw < v.twMax * 0.97);
+
+    // Momentum: same distance at any frame rate, comes to rest, none after a slow lift.
+    double dist[2];
+    for (int k = 0; k < 2; k++) {
+        double fps = k ? 120 : 30;
+        AoeCam g = {0};
+        AoeCamView w = { 60, 60, 192, 144, 240, 2400, 1800 };
+        AoeCamInput n = { .lift = 1, .velocity = { 0.4, 0 } };      // 960 px/s
+        int frames = 0;
+        step(&g, &n, &w, 5);
+        do { step(&g, &n, &w, 5 + ++frames / fps); } while (AoeCamSpeed(&g) > 0 && frames < 1000);
+        dist[k] = shown((AoeVec){ 60, 60 }, w).x - w.w / 2;
+        CHECK(frames / fps < 2);
+    }
+    CHECK(fabs(dist[0] - dist[1]) < 3 && fabs(dist[0] - 960 * AOE_FLING_GLIDE) < 8);
+    AoeCam s = {0};
+    AoeCamInput slow = { .lift = 1, .velocity = { 0.02, 0 } };
+    step(&s, &slow, &v, 9);
+    CHECK(AoeCamSpeed(&s) == 0);
+
+    // Against the border momentum slides along it, and a drag back moves at once.
+    AoeCam b = {0};
+    AoeCamView e = { 0.2, 60, 192, 144, 240, 2400, 1800 };
+    AoeCamInput t = { .lift = 1, .velocity = { 0.4, 0 } };
+    for (int i = 0; i < 40; i++) step(&b, &t, &e, 20 + i / 60.0);
+    CHECK(e.x == 0 && e.y < 59);
+    t.held = true; t.grab = 7; t.at = (AoeVec){ 0.5, 0.5 }; t.scale = 1;
+    step(&b, &t, &e, 30);
+    t.at.x = 0.8; step(&b, &t, &e, 30.1);
+    CHECK(e.x == 0);
+    t.at.x = 0.78; step(&b, &t, &e, 30.2);
+    CHECK(e.x > 0.2);
+
+    // Release speed: the last 80 ms count, resting before the lift throws nothing.
+    AoeTrail q = {0};
+    for (int i = 0; i < 40; i++) AoeTrailAdd(&q, (AoeVec){ i < 30 ? 0 : (i - 30) * 0.01, 0 }, i / 120.0);
+    CHECK(fabs(AoeTrailVelocity(&q, 39 / 120.0).x - 1.2) < 0.15);
+    CHECK(AoeTrailVelocity(&q, 39 / 120.0 + 0.1).x == 0);
+    q.count = 1;
+    CHECK(AoeTrailVelocity(&q, 1).x == 0);
     puts("OK");
     return 0;
 }
@@ -109,10 +202,11 @@ int main(void) {
 class TouchModelTest(unittest.TestCase):
     def test_model(self):
         with tempfile.TemporaryDirectory() as tmp:
-            src, exe = Path(tmp) / "t.c", Path(tmp) / "t"
+            src, cam, exe = Path(tmp) / "t.c", Path(tmp) / "c.c", Path(tmp) / "t"
             src.write_text(PROGRAM, encoding="utf-8")
+            cam.write_text(CAMERA, encoding="utf-8")
             subprocess.run([CC, "-std=c11", "-Wall", "-Werror", "-Wno-unused-function", "-O1",
-                            "-I", str(ROOT / "runtime/appkit"), str(src), "-o", str(exe), "-lm"], check=True)
+                            "-I", str(ROOT / "runtime/appkit"), str(src), str(cam), "-o", str(exe), "-lm"], check=True)
             out = subprocess.run([str(exe)], capture_output=True, text=True)
             self.assertEqual(out.stdout.strip(), "OK")
             self.assertEqual(out.returncode, 0)

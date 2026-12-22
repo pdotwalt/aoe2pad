@@ -2,8 +2,9 @@
 // Dual first-class input:
 //   1. Hardware Mouse + Trackpad + Keyboard (GCMouse + UIKit indirect pointer + GCKeyboard)
 //      with ZERO artificial click delay and auto-hiding thumb rails.
-//   2. Direct Touch + Apple Pencil: state machine in InputGestures.m, thumb rails and
-//      feedback in TouchHUD.m, math and tap rules in TouchModel.h.
+//   2. Direct Touch + Apple Pencil: gestures in InputGestures.m, thumb rails and feedback in
+//      TouchHUD.m, the direct line to the game in GameBridge.m, the way without it in
+//      TouchFallback.m.
 #import <UIKit/UIKit.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <GameController/GameController.h>
@@ -15,6 +16,7 @@
 #include "RenderScale.h"
 #include "HardwareKeyMapping.h"
 #include "TouchModel.h"
+#include "GameBridge.h"
 
 @class NSWindow, AoeTrackingController;
 extern id AoeUIKitScreenObject(UIScreen *screen);
@@ -92,13 +94,10 @@ static void AoePostKeyEvent(unsigned short macKey, NSString *chars, NSString *pl
 
 // --- Shared Touch/Overlay State ---
 
-static BOOL AoePencilOrderArmed;
 static BOOL AoeMenuOpen;
 static BOOL AoeMaybeSelected;
 static BOOL AoeHardwarePointerActive;
 static NSUInteger AoeVirtualModifiers;      // held on the thumb rail, added to every mouse event
-
-#include "TouchHUD.m"
 
 @interface AoeGameViewHost : UIView
 @property(nonatomic, strong) CALayer *gameLayer;
@@ -117,14 +116,32 @@ static NSUInteger AoeVirtualModifiers;      // held on the thumb rail, added to 
 - (void)directTouchesMoved:(NSSet<UITouch *> *)touches;
 - (void)directTouchesEnded:(NSSet<UITouch *> *)touches cancelled:(BOOL)cancelled;
 - (void)abortDirectTouch;
+- (void)turnBuilding;
+@end
+
+@interface AoeGameViewHost (Fallback)
+- (double)fallbackGlide;
+- (BOOL)deferMouse:(NSUInteger)type at:(CGPoint)pt;
+- (void)fallbackHover:(CGPoint)pt;
+- (void)flushDecision;
+- (void)fallbackTapAt:(CGPoint)pt;
+- (void)fallbackSelected:(BOOL)selected;
+- (void)fallbackPanelTapped:(CGPoint)pt;
+- (void)fallbackHoldMap;
+- (void)fallbackMoveMap:(CGPoint)c spread:(CGFloat)s;
+- (void)fallbackLiftMap:(AoeVec)v;
+- (BOOL)finishPan;
 @end
 
 static NSHashTable<AoeGameViewHost *> *AoeHosts;
+
+#include "TouchHUD.m"
 
 static void AoeSetHardwareInputMode(BOOL hwActive) {
     if (AoeHardwarePointerActive == hwActive) return;
     AoeHardwarePointerActive = hwActive;
     AoeSetHardwareCursorVisible(hwActive);
+    AoeBridgeSetTouch(!hwActive);
     for (AoeGameViewHost *h in AoeHosts.allObjects) [h refreshSideStripVisibility];
 }
 
@@ -874,6 +891,7 @@ void AoeUpdateVisibleGameWindows(void) {
 }
 - (void)makeKeyWindow {
     AoeInstallHardwareControllers();
+    [NSClassFromString(@"AoeSoftKeyboard") performSelector:@selector(install)];
     if (!self.deVisible || AoeKeyWindow == self) return;
     [AoeKeyWindow resignKeyWindow];
     AoeKeyWindow = self;
@@ -1057,3 +1075,4 @@ void AoeUpdateVisibleGameWindows(void) {
 @end
 
 #include "InputGestures.m"
+#include "SoftKeyboard.m"
