@@ -195,7 +195,13 @@ static void mouse(NSString *name, NSEvent *e) {
 static FakeEvent *Ev;
 
 static void onMain(dispatch_block_t b) { if (NSThread.isMainThread) b(); else dispatch_sync(dispatch_get_main_queue(), b); }
-static void rest(double s) { usleep((useconds_t)(s * 1e6)); }
+// Waits, and on a slow machine until the game has drawn about as many frames as a fast one would.
+static int Frames;
+static void rest(double s) {
+    int until = Frames + (int)(s * 50);
+    usleep((useconds_t)(s * 1e6));
+    for (int i = 0; i < 400 && *(volatile int *)&Frames < until; i++) usleep(5000);
+}
 
 static FakeTouch *press(double x, double y, UITouchType kind) {
     FakeTouch *t = [FakeTouch new];
@@ -220,7 +226,6 @@ static void tap(double x, double y) { FakeTouch *t = finger(x, y); rest(0.05); l
 
 static int Failed, Passed;
 static double Began;
-static int Frames;
 static NSMutableString *Report;
 
 static NSString *seen(void) {
@@ -460,6 +465,7 @@ static void script(void) {
     lift(f);
     rest(0.1);
     check(has(@"down 620,380") && has(@"place"), @"placing: lift sets it down");
+    balanced(@"placing");
     fresh(Villager, 7);
     f = finger(500, 400);
     g = finger(640, 420);
