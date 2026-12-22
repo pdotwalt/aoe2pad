@@ -219,6 +219,7 @@ static void tap(double x, double y) { FakeTouch *t = finger(x, y); rest(0.05); l
 // --- Checking ---
 
 static int Failed, Passed;
+static double Began;
 static NSMutableString *Report;
 
 static NSString *seen(void) {
@@ -240,7 +241,9 @@ static void fresh(uint8_t *unit, int mode) {
 }
 static void check(BOOL ok, NSString *what) {
     ok ? Passed++ : Failed++;
-    [Report appendFormat:@"%@ %@%@\n", ok ? @"ok  " : @"FAIL", what, ok ? @"" : [@"\n       got: " stringByAppendingString:seen()]];
+    NSString *line = [NSString stringWithFormat:@"%@ %@%@\n", ok ? @"ok  " : @"FAIL", what, ok ? @"" : [@"\n       got: " stringByAppendingString:seen()]];
+    [Report appendString:line];
+    printf("%5.1f %s", CACurrentMediaTime() - Began, line.UTF8String);
 }
 static BOOL has(NSString *s) { return [seen() containsString:s]; }
 static void balanced(NSString *what) {
@@ -682,10 +685,10 @@ static NSWindow *Mac;
     [Report appendFormat:@"%@ %.0fx%.0f pt, render scale %.1f\n", UIDevice.currentDevice.systemVersion, b.size.width, b.size.height, Scale];
     CADisplayLink *link = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame)];
     [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    Began = CACurrentMediaTime();
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         script();
         [Report appendFormat:@"%d passed, %d failed\n", Passed, Failed];
-        printf("%s", Report.UTF8String);
         [Report writeToFile:[NSString stringWithFormat:@"%s/report.txt", getenv("HARNESS_OUT") ?: "/tmp"] atomically:YES
                    encoding:NSUTF8StringEncoding error:nil];
         fflush(stdout);
@@ -703,5 +706,6 @@ static NSWindow *Mac;
 int AoeGameMatchActive(void) { return 1; }
 
 int main(int argc, char **argv) {
+    setvbuf(stdout, NULL, _IOLBF, 0);
     @autoreleasepool { return UIApplicationMain(argc, argv, nil, @"HarnessDelegate"); }
 }

@@ -146,7 +146,7 @@ static const NSTimeInterval AoeKeyHold = 0.42;
 @interface AoeRailButton : UIButton
 @property(nonatomic) AoeRailAction action;
 @property(nonatomic) NSTimeInterval downAt;
-@property(nonatomic) BOOL held;
+@property(nonatomic) BOOL pressed;
 @property(nonatomic, strong) UILabel *caption;
 @end
 @implementation AoeRailButton
@@ -176,7 +176,7 @@ static const NSTimeInterval AoeKeyHold = 0.42;
     for (AoeRailButton *b in self.keys) {
         NSUInteger i = [actions indexOfObject:@(b.action)];
         b.hidden = i == NSNotFound;
-        if (b.hidden) { b.held = NO; continue; }
+        if (b.hidden) { b.pressed = NO; continue; }
         b.frame = CGRectMake(self.horizontal ? i * pitch : 0, self.horizontal ? 0 : i * pitch, AoeKeySize, AoeKeySize);
     }
     return YES;
@@ -351,7 +351,7 @@ static UIColor *AoeGold(CGFloat alpha) { return [UIColor colorWithRed:0.88 green
         if (b.action == AoeRailQueue) b.caption.text = placing ? @"Repeat" : batch ? @"By five" : @"Queue";
         if (b.action == AoeRailBack) b.caption.text = s.mode != AoeModeNormal ? @"Cancel" : @"Deselect";
         b.accessibilityLabel = b.caption.text;
-        BOOL on = b.held || (b.action == AoeRailQueue && AoeVirtualModifiers != 0);
+        BOOL on = b.pressed || (b.action == AoeRailQueue && AoeVirtualModifiers != 0);
         // Plain translucent fills: a live blur over a 120 Hz Metal layer costs GPU time.
         b.backgroundColor = on ? [UIColor colorWithRed:0.72 green:0.45 blue:0.12 alpha:0.95]
                                : [UIColor colorWithRed:0.10 green:0.09 blue:0.08 alpha:0.66];
@@ -376,14 +376,14 @@ static BOOL AoeHasHoldVariant(AoeRailAction a) { return a >= AoeRailIdle && a <=
 }
 
 - (void)keyDown:(AoeRailButton *)b {
-    b.held = YES;
+    b.pressed = YES;
     b.downAt = CACurrentMediaTime();
     if (b.action == AoeRailQueue) { AoeQueueKeyDown = YES; AoeSyncQueueModifier(); }
     if (AoeHasHoldVariant(b.action)) {
         NSTimeInterval at = b.downAt;           // decided on a timer, so it needs no lift
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(AoeKeyHold * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (!b.held || b.downAt != at) return;
-            b.held = NO;
+            if (!b.pressed || b.downAt != at) return;
+            b.pressed = NO;
             [self perform:b all:YES];
             AoeRipple(self.window, [b convertPoint:CGPointMake(AoeKeySize / 2, AoeKeySize / 2) toView:self.window], AoeFeedbackOrder);
             [self refreshKeys];
@@ -393,20 +393,20 @@ static BOOL AoeHasHoldVariant(AoeRailAction a) { return a >= AoeRailIdle && a <=
 }
 
 - (void)keyUp:(AoeRailButton *)b {
-    BOOL quick = CACurrentMediaTime() - b.downAt < 0.25, wasHeld = b.held;
-    b.held = NO;
+    BOOL quick = CACurrentMediaTime() - b.downAt < 0.25, wasPressed = b.pressed;
+    b.pressed = NO;
     if (b.action == AoeRailQueue) {
         // Quick tap stays on, a hold lasts as long as the thumb.
         AoeQueueKeyDown = NO;
         AoeQueueLatched = quick && !AoeQueueLatched;
         AoeSyncQueueModifier();
-    } else if (wasHeld) [self perform:b all:NO];
+    } else if (wasPressed) [self perform:b all:NO];
     if (b.superview == self.palette && b.action != AoeRailQueue) [self hidePalette];
     [self refreshKeys];
 }
 
 - (void)keyCancelled:(AoeRailButton *)b {
-    b.held = NO;
+    b.pressed = NO;
     if (b.action == AoeRailQueue) { AoeQueueKeyDown = NO; AoeSyncQueueModifier(); }
     [self refreshKeys];
 }
