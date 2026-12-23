@@ -14,18 +14,26 @@ static NSString *const AoePrefBridgeOff = @"Aoe2PadTouchBridgeOff";
 
 static AoeGame Game;
 static atomic_bool Active;
-static os_unfair_lock Lock = OS_UNFAIR_LOCK_INIT;   // guards Input, State, StateTime
+static os_unfair_lock Lock = OS_UNFAIR_LOCK_INIT;   // guards Input, UiInput, State, StateTime
 static AoeGameInput Input;
+static AoeActs UiInput;
 static AoeGameState State;
 static double StateTime;
-static AoeCam Camera;                               // game thread only
+// Only on the game's thread:
+static AoeCam Camera;
+static AoeHand Hand;
+static AoeUi Ui;
+static double MenuFrameAt;
+static void (*MenuUpdate)(void *interface, float seconds);
 
 // --- Crash guard ---
-// The first seconds of a match are the trial. A run that dies during the trial counts; after two
-// in a row the bridge stays off until the user turns it on again.
+// The first seconds of touch in the menus and of a match are the trial. A run that dies during it
+// counts; after two in a row the bridge stays off until the user turns it on again.
 
 static const double AoeTrialSeconds = 20;
-static double TrialStart;                           // game thread; 0 = not started, < 0 = passed
+typedef enum { AoeTrialMenus = 1, AoeTrialMatch = 2 } AoeTrialStage;
+static int TrialStages;                             // game thread; stages that have begun
+static double TrialUntil;                           // game thread; 0 = none is running
 
 static const char *AoeTrialPath(void) {
     static char path[1024];
@@ -48,16 +56,30 @@ static void AoeTrialRecord(int n) {
     FILE *f = fopen(AoeTrialPath(), "w");
     if (f) { fprintf(f, "%d\n", n); fclose(f); }
 }
+static void AoeTrialForgive(void) { AoeTrialRecord(0); }    // leaving the app is not a crash
 
-static void AoeTrialTick(double now) {
-    if (TrialStart < 0) return;
-    if (TrialStart == 0) {
-        TrialStart = now;
-        AoeTrialRecord(AoeTrialFailures() + 1);
-    } else if (now - TrialStart > AoeTrialSeconds) {
-        TrialStart = -1;
+static void AoeReport(const char *what) {
+    AOE_LOG("touch bridge: %s", what);
+    if (AoeDiagBaseURL().length) AoePostDiag(@"/touch", [NSString stringWithFormat:@"bridge: %s", what], NO);
+}
+
+static void AoeTrialTick(int begins, double now) {
+    if (begins & ~TrialStages) {
+        TrialStages |= begins;
+        if (!TrialUntil) AoeTrialRecord(AoeTrialFailures() + 1);
+        TrialUntil = now + AoeTrialSeconds;
+        if (begins == AoeTrialMatch) AoeReport("match begins");
+        else {
+            void *game = AoeBaseGame(&Game), *draw = game ? Game.drawSystem(game) : NULL;
+            char s[120];
+            snprintf(s, sizeof(s), "first touch in the menus, %dx%d, panels %d, menus %d", draw ? AOE_AT(int32_t, draw, 0x5cc) : 0,
+                     draw ? AOE_AT(int32_t, draw, 0x5d0) : 0, game ? Game.takesInput(game, 0) : -1, game ? Game.takesInput(game, 1) : -1);
+            AoeReport(s);
+        }
+    } else if (TrialUntil && now > TrialUntil) {
+        TrialUntil = 0;
         AoeTrialRecord(0);
-        AOE_LOG("touch bridge: trial passed");
+        AoeReport(TrialStages & AoeTrialMatch ? "match runs" : "menus run");
     }
 }
 
@@ -77,27 +99,47 @@ static void AoePublish(void *view, double now) {
     });
 }
 
-uint64_t AoeBridgeFrame(void *view) {
-    double now = CACurrentMediaTime();
-    os_unfair_lock_lock(&Lock);
-    AoeGameInput in = Input;
-    Input.ask = 0;
-    os_unfair_lock_unlock(&Lock);
-    if (AoeBaseGame(&Game) && AoeProgramMode(AoeBaseGame(&Game)) == 1) AoeTrialTick(now);
-    uint64_t r = AoeGameFrame(&Game, view, &Camera, &in, now);
-    AoePublish(view, now);
-    return r;
+// Once per start: whether a list really went where the finger moved it.
+static void AoeCheckList(void) {
+    static int frames;
+    if (frames > 12 || Ui.state != AoeUiScrolls || !AoeListAlive(&Ui) || ++frames <= 12) return;
+    bool across = Ui.across;
+    char s[160];
+    snprintf(s, sizeof(s), "list at %.1f, wanted %.1f, shows %.1f of %.1f, %.4f per px", AOE_AT(float, Ui.list, across ? 0x1d4 : 0x1e0),
+             Ui.offset, AOE_AT(float, Ui.list, across ? 0x1d8 : 0x1e4), AOE_AT(float, Ui.list, across ? 0x1d0 : 0x1dc), Ui.unit);
+    AoeReport(s);
 }
 
-int AoeBridgeLeftUp(void *view, void *event) {
+static void AoeRunMenus(double now) {
+    static AoeActs acts;
+    os_unfair_lock_lock(&Lock);
+    acts = UiInput;
+    UiInput.n = 0;
+    os_unfair_lock_unlock(&Lock);
+    AoeTrialTick(acts.n ? AoeTrialMenus : 0, now);
+    AoeCheckList();                 // before this frame moves it on
+    AoeUiFrame(&Game, &Ui, &acts, now);
+}
+
+void AoeBridgeMenuFrame(void *interface, float seconds) {
+    double now = CACurrentMediaTime();
+    MenuFrameAt = now;
+    AoeRunMenus(now);
+    if (MenuUpdate) MenuUpdate(interface, seconds);
+}
+
+uint64_t AoeBridgeFrame(void *view) {
+    static AoeGameInput in;
     double now = CACurrentMediaTime();
     os_unfair_lock_lock(&Lock);
-    int tap = AoeTapFor(&Input, view, event, now);
-    bool missed = tap < 0 && Input.touch && Input.taps && now - Input.tap[(Input.taps - 1) % AoeMaxTaps].time < 0.5;
-    if (tap >= 0) Input.tap[tap].time = 0;
+    in = Input;
+    Input.acts.n = 0;
     os_unfair_lock_unlock(&Lock);
-    if (missed) AOE_LOG("touch bridge: button-up at %d,%d matches no tap", AOE_AT(int16_t, event, 8), AOE_AT(int16_t, event, 0xa));
-    return AoeGameLeftUp(&Game, view, event, tap >= 0);
+    if (AoeBaseGame(&Game) && AoeProgramMode(AoeBaseGame(&Game)) == 1) AoeTrialTick(AoeTrialMatch, now);
+    if (now - MenuFrameAt > 0.25) AoeRunMenus(now);     // the interface is not updated on its own
+    uint64_t r = AoeGameFrame(&Game, view, &Camera, &Hand, &in, now);
+    AoePublish(view, now);
+    return r;
 }
 
 static void AoeTextFocusChanged(void *before, void *now) {
@@ -122,14 +164,13 @@ static bool AoeIsKnownBuild(const struct mach_header_64 *h) {
     return false;
 }
 
-static bool AoeReplaceSlots(uint8_t *base) {
-    void **update = (void **)(base + AoeAtViewTable + AoeSlotUpdate);
-    void **leftUp = (void **)(base + AoeAtViewTable + AoeSlotLeftUp);
-    if (*update != base + AoeFnUpdate || *leftUp != base + AoeFnLeftUp) return false;
-    vm_address_t first = trunc_page((vm_address_t)update), end = round_page((vm_address_t)leftUp + sizeof(void *));
+// Puts `ours` in place of `theirs` in a method table, in memory only.
+static bool AoeReplaceEntry(uint8_t *base, size_t at, void *theirs, void *ours) {
+    void **entry = (void **)(base + at);
+    if (*entry != theirs) return false;
+    vm_address_t first = trunc_page((vm_address_t)entry), end = round_page((vm_address_t)entry + sizeof(void *));
     if (vm_protect(mach_task_self(), first, end - first, false, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) != KERN_SUCCESS) return false;
-    *update = (void *)AoeBridgeFrame;
-    *leftUp = (void *)AoeBridgeLeftUp;
+    *entry = ours;
     vm_protect(mach_task_self(), first, end - first, false, VM_PROT_READ);
     return true;
 }
@@ -137,6 +178,8 @@ static bool AoeReplaceSlots(uint8_t *base) {
 void AoeBridgeAttach(const AoeGame *game) {
     Game = *game;
     memset(&Camera, 0, sizeof(Camera));
+    memset(&Ui, 0, sizeof(Ui));
+    Hand = AoeHandFree;
     atomic_store(&Active, true);
 }
 
@@ -151,35 +194,38 @@ void AoeInstallGameBridge(void) {
         else if (!AoeIsKnownBuild(h)) why = "unknown game build";
         else {
             uint8_t *b = (uint8_t *)h;
-            AoeBridgeAttach(&(AoeGame){
-                .base = b,
-                .update = (void *)(b + AoeFnUpdate), .leftUp = (void *)(b + AoeFnLeftUp),
-                .setViewLoc = (void *)(b + AoeFnSetViewLoc), .setZoom = (void *)(b + AoeFnSetZoom),
-                .actualZoom = (void *)(b + AoeFnActualZoom), .zoomOut = (void *)(b + AoeFnZoomOut),
-                .zoomIn = (void *)(b + AoeFnZoomIn), .setMode = (void *)(b + AoeFnSetMode),
-                .unselectAll = (void *)(b + AoeFnUnselectAll), .selectionChanged = (void *)(b + AoeFnSelectionChanged),
-                .pick = (void *)(b + AoeFnPick), .endDrag = (void *)(b + AoeFnEndDrag),
-            });
-            if (AoeReplaceSlots(b)) {
+            AoeGame game;
+            AoeBindGame(&game, b);
+            AoeBridgeAttach(&game);
+            void *menus = b + AoeFnMenuUpdate;
+            MenuUpdate = (void (*)(void *, float))menus;
+            bool map = AoeReplaceEntry(b, AoeAtViewUpdate, (void *)game.update, (void *)AoeBridgeFrame);
+            if (map && AoeReplaceEntry(b, AoeAtMenuUpdate, menus, (void *)AoeBridgeMenuFrame)) {
                 void **focus = (void **)(b + AoeAtTextFocus);
                 if (!*focus) *focus = (void *)AoeTextFocusChanged;
-                // Leaving the app during the trial is not a crash.
                 [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil
-                                                            usingBlock:^(NSNotification *n) { (void)n; if (AoeTrialFailures()) AoeTrialRecord(0); }];
+                                                            usingBlock:^(NSNotification *n) { (void)n; AoeTrialForgive(); }];
+                atexit(AoeTrialForgive);
             } else {
+                if (map) AoeReplaceEntry(b, AoeAtViewUpdate, (void *)AoeBridgeFrame, (void *)game.update);
                 atomic_store(&Active, false);
                 why = "could not attach";
             }
         }
-        AoeBridgeSetTouch(YES);         // until a mouse or keyboard shows up
-        AOE_LOG("touch bridge: %s", why ?: "on");
-        if (AoeDiagBaseURL().length) AoePostDiag(@"/touch", [NSString stringWithFormat:@"bridge: %s", why ?: "on"], NO);
+        AoeBridgeSetTouch(YES);         // until a mouse shows up
+        AoeReport(why ?: "on");
     });
 }
 
 // --- For the UI, on the main thread ---
 
 BOOL AoeBridgeActive(void) { return atomic_load(&Active); }
+BOOL AoeBridgeDirect(void) {
+    if (!AoeBridgeActive()) return NO;
+    if (!AOE_AT(void *, Game.base, AoeAtEditor)) return YES;
+    void *game = AoeBaseGame(&Game);                // the editor is there; it can play its map, too
+    return game && AoeProgramMode(game) == 1;
+}
 BOOL AoeBridgeEnabled(void) { return ![NSUserDefaults.standardUserDefaults boolForKey:AoePrefBridgeOff]; }
 void AoeBridgeSetEnabled(BOOL enabled) {
     [NSUserDefaults.standardUserDefaults setBool:!enabled forKey:AoePrefBridgeOff];
@@ -200,5 +246,7 @@ AoeGameState AoeBridgeState(void) {
 #define AOE_INPUT(change) do { os_unfair_lock_lock(&Lock); change; os_unfair_lock_unlock(&Lock); } while (0)
 void AoeBridgeSetTouch(BOOL touch) { AOE_INPUT(Input.touch = touch); }
 void AoeBridgeCamera(AoeCamInput input) { AOE_INPUT(Input.cam = input); }
-void AoeBridgeTap(AoeVec at) { AOE_INPUT(Input.tap[Input.taps++ % AoeMaxTaps] = ((AoeTap){ at, CACurrentMediaTime() })); }
-void AoeBridgeCancel(void) { AOE_INPUT(Input.ask |= AoeAskCancel); }
+void AoeBridgeAct(AoeActKind kind, AoeVec at, int count, int modifiers) {
+    AoeAct a = { kind, count, modifiers, at, CACurrentMediaTime() };
+    AOE_INPUT(AoeActAdd(AoeActIsForMap(kind) ? &Input.acts : &UiInput, a));
+}

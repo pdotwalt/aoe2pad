@@ -1,0 +1,305 @@
+#pragma once
+// Touch for everything of the game that is not the map: the panels of a match and the menus. A
+// finger is handed to the game's two interface toolkits directly, on the game's thread, and
+// leaves nothing behind when it lifts: no pointer, no highlight, no open tooltip.
+//
+//   Menu     touching highlights, lifting presses; a slide moves the list under the finger, or
+//            the slider, scroll bar or picture if there is no list to move
+//   Panel    touching highlights and shows the tooltip, lifting presses what is under the finger
+//   Minimap  pressed as long as the finger is down
+//   Video    a tap skips it
+#include "GameBridgeCore.h"
+
+static const double AoeMenuHold = 0.25;     // s; a resting finger presses, if nothing can scroll
+static const double AoeTwice = 0.35;        // s between the taps of a double tap
+static const double AoeTwiceNear = 0.024;   // of the screen height; fingers land a little off
+static const double AoeListGlide = 0.5;     // s; time constant of a thrown list, as on iPad
+static const double AoeListNotch = 0.035;   // of the screen height; for lists that only know steps
+
+typedef enum { AoeUiFree, AoeUiOpen, AoeUiPressed, AoeUiScrolls, AoeUiSteps } AoeUiState;
+
+typedef struct {
+    AoeUiState state;
+    AoeZone zone;
+    bool held, lift;        // looked at after resting; press ends with the next frame
+    int modifiers;
+    AoeVec start, at;       // px
+    double began, w, h;
+    AoeVec tapAt;
+    double tapTime;
+    // The list under the finger
+    void *list, *alive;     // with its reference counts: [0] owners, [1] observers
+    bool across;
+    double unit, from, grip;        // list units per px, offset and finger when it was taken
+    double offset, speed, tick;     // speed in px/s
+    AoeTrail trail;
+    AoeActs todo;
+} AoeUi;
+
+// --- Handing input to the toolkits ---
+
+typedef enum { AoeUiMove, AoeUiDown, AoeUiUp, AoeUiStep, AoeUiLeave, AoeUiDrop } AoeUiSend;
+
+static inline void AoeUiTell(const AoeGame *g, const AoeUi *ui, AoeUiSend what, AoeVec p, int step) {
+    void *game = AoeBaseGame(g);
+    if (!game) return;
+    bool gone = what == AoeUiLeave || what == AoeUiDrop;
+    int x = (int)lrint(p.x), y = (int)lrint(p.y);
+    if (g->takesInput(game, 0)) {
+        void *panels = g->panels();
+        AoeWidgetInput in;
+        memset(&in, 0, sizeof(in));
+        in.left = what == AoeUiDown || (what == AoeUiMove && ui->state == AoeUiPressed);
+        in.shift = (ui->modifiers & AoeShift) != 0;
+        in.x = gone ? -64 : (float)x;
+        in.y = gone ? -64 : (float)y;
+        in.wheel = what == AoeUiStep ? step : 0;
+        in.w = (float)ui->w;
+        in.h = (float)ui->h;
+        if (panels) g->panelInput(panels, &in);
+    }
+    if (!g->takesInput(game, 1) || !AOE_AT(void *, g->base, AoeAtInterface)) return;
+    void *w = g->windows();
+    if (!w) return;
+    switch (what) {
+        case AoeUiMove: g->pointAt(w, x, y); break;
+        case AoeUiDown: g->pointAt(w, x, y); g->press(w, 0, x, y, false, NULL); break;
+        case AoeUiUp: g->pointAt(w, x, y); g->release(w, 0, x, y, NULL); break;
+        case AoeUiStep: g->wheel(w, step * 120, x, y); break;
+        case AoeUiDrop: g->dropPress(w); g->leave(w); break;
+        case AoeUiLeave: g->leave(w); break;
+    }
+}
+
+// --- Lists ---
+
+static inline bool AoeIs(void *element, void *type) { return AOE_METHOD(element, 0x38, int, void *, void *)(element, type) & 1; }
+static inline double AoeListRoom(void *list, bool across) {
+    double room = AOE_AT(float, list, across ? 0x1d0 : 0x1dc) - AOE_AT(float, list, across ? 0x1d8 : 0x1e4);
+    return room > 0.5 ? room : 0;
+}
+
+// The innermost list under the point last told that can move this way. `fixed`: a slider or scroll
+// bar is there instead, which wants the finger for itself.
+static inline void *AoeListUnder(const AoeGame *g, bool across, bool *fixed) {
+    void *game = AoeBaseGame(g);
+    *fixed = false;
+    if (!game || !g->takesInput(game, 1) || !AOE_AT(void *, g->base, AoeAtInterface) || !g->windows()) return NULL;
+    void *pointer = g->pointer(), *e = pointer ? g->under(pointer) : NULL;
+    if (!e) return NULL;
+    e = AOE_METHOD(e, 0, void *, void *)(e);        // from its input interface to the element
+    e = e ? g->visualOf(e) : NULL;
+    void *list = g->listType(), *range = g->rangeType();
+    for (int depth = 0; e && depth < 256; depth++, e = g->parentOf(e)) {
+        if (AoeIs(e, range)) { *fixed = true; return NULL; }
+        if (AoeIs(e, list) && AoeListRoom(e, across) > 0) return e;
+    }
+    return NULL;
+}
+
+static inline void AoeListDrop(const AoeGame *g, AoeUi *ui) {
+    if (ui->alive && __atomic_fetch_add((int32_t *)ui->alive + 1, -1, __ATOMIC_ACQ_REL) == 1) g->freeCounts(ui->alive, 8);
+    ui->list = ui->alive = NULL;
+    ui->speed = 0;
+}
+static inline bool AoeListAlive(const AoeUi *ui) {
+    return ui->list && ui->alive && __atomic_load_n((int32_t *)ui->alive, __ATOMIC_ACQUIRE) > 0;
+}
+
+static inline double AoeAlong(const AoeUi *ui, AoeVec p) { return ui->across ? p.x : p.y; }
+
+static inline bool AoeListMove(const AoeGame *g, AoeUi *ui, double to) {
+    if (!AoeListAlive(ui)) return false;
+    double room = AoeListRoom(ui->list, ui->across), was = ui->offset;
+    ui->offset = to < 0 ? 0 : to > room ? room : to;
+    if (ui->offset != was) g->scrollTo(ui->list, ui->across ? 9 : 10, (float)ui->offset, NULL);
+    return ui->offset == to;
+}
+
+// The finger takes hold of the list where it is now, so nothing jumps.
+static inline void AoeListTake(const AoeGame *g, AoeUi *ui, void *list, bool across, double now) {
+    AoeListDrop(g, ui);
+    ui->list = list;
+    ui->across = across;
+    ui->alive = AOE_AT(void *, list, 0x10);
+    if (ui->alive) __atomic_fetch_add((int32_t *)ui->alive + 1, 1, __ATOMIC_ACQ_REL);
+    // How far a px reaches inside the list, whatever scale the menu is drawn at.
+    void *pointer = g->pointer(), *element = (uint8_t *)list + 0x98;
+    AoeUiTell(g, ui, AoeUiMove, ui->start, 0);
+    AoePointF a = g->pointIn(pointer, element);
+    AoeUiTell(g, ui, AoeUiMove, ui->at, 0);
+    AoePointF b = g->pointIn(pointer, element);
+    double moved = AoeAlong(ui, ui->at) - AoeAlong(ui, ui->start), k = moved ? (across ? b.x - a.x : b.y - a.y) / moved : 1;
+    if (!(k > 0.02 && k < 50)) k = 1;
+    // Some lists count in entries instead of lengths.
+    double shown = AOE_AT(float, list, across ? 0x1d8 : 0x1e4), size = AOE_AT(float, list, across ? 0xf4 : 0xf8);
+    ui->unit = size > 0 && shown / size < 0.5 ? k * shown / size : k;
+    ui->from = ui->offset = AOE_AT(float, list, across ? 0x1d4 : 0x1e0);
+    ui->grip = AoeAlong(ui, ui->at);
+    ui->state = AoeUiScrolls;
+    ui->trail.count = 0;
+    AoeTrailAdd(&ui->trail, ui->at, now);
+    AoeUiTell(g, ui, AoeUiLeave, ui->at, 0);
+}
+
+// --- What the finger does ---
+
+// Videos listen to keys only. A tap gives their player the key that ends them.
+static inline bool AoeSkipVideo(const AoeGame *g) {
+    void *game = AoeBaseGame(g), *player = game ? AOE_AT(void *, game, 0x500) : NULL;
+    if (!player) return false;
+    uint8_t *table = AOE_AT(uint8_t *, player, 0);
+    if (table != g->base + AoeAtMovie && table != g->base + AoeAtOldMovie) return false;
+    AoeEvent escape = { .type = 3 };
+    AOE_METHOD(player, 0x30, int, void *, void *)(player, &escape);
+    return true;
+}
+
+static inline double AoeUiDistance(AoeVec a, AoeVec b) { return hypot(a.x - b.x, a.y - b.y); }
+
+static inline void AoeUiPress(const AoeGame *g, AoeUi *ui, AoeVec p) {
+    AoeUiTell(g, ui, AoeUiDown, p, 0);
+    ui->state = AoeUiPressed;
+}
+
+static inline void AoeUiSlide(const AoeGame *g, AoeUi *ui, double now) {
+    AoeVec d = { ui->at.x - ui->start.x, ui->at.y - ui->start.y };
+    bool across = fabs(d.x) > fabs(d.y), fixed;
+    void *list = AoeListUnder(g, across, &fixed);
+    if (list) { AoeListTake(g, ui, list, across, now); return; }
+    if (!fixed && fabs(d.y) > fabs(d.x) * 1.2) {        // panels know steps only
+        ui->state = AoeUiSteps;
+        ui->grip = ui->start.y;
+        return;
+    }
+    AoeUiPress(g, ui, ui->start);
+    AoeUiTell(g, ui, AoeUiMove, ui->at, 0);
+}
+
+static inline void AoeUiStepTo(const AoeGame *g, AoeUi *ui) {
+    double notch = AoeListNotch * ui->h;
+    while (fabs(ui->at.y - ui->grip) >= notch) {
+        int step = ui->at.y > ui->grip ? 1 : -1;
+        AoeUiTell(g, ui, AoeUiStep, ui->start, step);
+        ui->grip += step * notch;
+    }
+}
+
+static inline void AoeUiEnd(AoeUi *ui) {
+    ui->state = AoeUiFree;
+    ui->lift = false;
+}
+
+static inline void AoeUiAct(const AoeGame *g, AoeUi *ui, const AoeAct *a, double now) {
+    AoeVec p = { a->at.x * ui->w, a->at.y * ui->h };
+    ui->modifiers = a->modifiers;
+    switch (a->kind) {
+        case AoeActTouch: {
+            bool caught = ui->list && fabs(ui->speed) > 0;
+            if (ui->state == AoeUiPressed) AoeUiTell(g, ui, AoeUiDrop, p, 0);
+            AoeUiEnd(ui);
+            if (now - a->time > AoeActExpires) return;
+            ui->zone = (AoeZone)a->count;
+            ui->start = ui->at = p;
+            ui->began = now;
+            ui->held = false;
+            if (caught && ui->zone == AoeZoneMenu && AoeListAlive(ui)) {    // stops the list, no tap
+                ui->speed = 0;
+                ui->from = ui->offset;
+                ui->grip = AoeAlong(ui, p);
+                ui->trail.count = 0;
+                ui->state = AoeUiScrolls;
+                return;
+            }
+            AoeListDrop(g, ui);
+            ui->state = AoeUiOpen;
+            if (ui->zone == AoeZoneMinimap) AoeUiPress(g, ui, p);
+            else AoeUiTell(g, ui, AoeUiMove, p, 0);
+            return;
+        }
+        case AoeActSlide:
+            ui->at = p;
+            if (ui->state == AoeUiOpen && ui->zone == AoeZoneMenu) AoeUiSlide(g, ui, now);
+            if (ui->state == AoeUiScrolls) {
+                AoeTrailAdd(&ui->trail, p, now);
+                AoeListMove(g, ui, ui->from - (AoeAlong(ui, p) - ui->grip) * ui->unit);
+            } else if (ui->state == AoeUiSteps) AoeUiStepTo(g, ui);
+            else if (ui->state != AoeUiFree) AoeUiTell(g, ui, AoeUiMove, p, 0);
+            return;
+        case AoeActRelease: case AoeActLetGo:
+            if (ui->state == AoeUiOpen && a->kind == AoeActRelease && AoeSkipVideo(g)) AoeUiEnd(ui);
+            else if (ui->state == AoeUiOpen && a->kind == AoeActRelease) {
+                AoeVec tap = ui->zone == AoeZoneMenu ? ui->start : p;
+                bool twice = ui->zone == AoeZoneMenu && now - ui->tapTime < AoeTwice && AoeUiDistance(tap, ui->tapAt) < AoeTwiceNear * ui->h;
+                if (twice) tap = ui->tapAt;
+                ui->tapAt = tap;
+                ui->tapTime = twice ? 0 : now;
+                AoeUiPress(g, ui, tap);
+                ui->at = tap;
+                ui->lift = true;        // one frame down, so the game can show it
+            } else if (ui->state == AoeUiOpen) {
+                AoeUiTell(g, ui, AoeUiLeave, p, 0);
+                AoeUiEnd(ui);
+            } else if (ui->state == AoeUiPressed) {
+                ui->at = p;
+                if (a->kind == AoeActRelease) { ui->lift = true; return; }
+                AoeUiTell(g, ui, AoeUiDrop, p, 0);
+                AoeUiEnd(ui);
+            } else if (ui->state == AoeUiScrolls) {
+                AoeVec v = AoeTrailVelocity(&ui->trail, now);
+                ui->speed = a->kind == AoeActRelease ? AoeAlong(ui, v) : 0;
+                if (fabs(ui->speed) < 0.08 * ui->h) AoeListDrop(g, ui);
+                ui->tick = now;
+                AoeUiEnd(ui);
+            } else {
+                if (ui->state == AoeUiSteps) AoeUiTell(g, ui, AoeUiLeave, p, 0);
+                AoeUiEnd(ui);
+            }
+            return;
+        case AoeActHover: if (ui->state == AoeUiFree) AoeUiTell(g, ui, AoeUiMove, p, 0); return;
+        case AoeActUnhover: if (ui->state == AoeUiFree) AoeUiTell(g, ui, AoeUiLeave, p, 0); return;
+        case AoeActGameMenu: {
+            void *screen = AoeScreen(g);
+            if (screen && !AOE_AT(uint8_t, screen, 0xcd4) && now - a->time < AoeActExpires) g->gameMenu(screen);
+            return;
+        }
+        default: return;
+    }
+}
+
+// Once per frame of the game, before its interface is laid out.
+static inline void AoeUiFrame(const AoeGame *g, AoeUi *ui, const AoeActs *fresh, double now) {
+    for (int i = 0; i < fresh->n; i++) AoeActAdd(&ui->todo, fresh->a[i]);
+    if (ui->state == AoeUiFree && !ui->todo.n && ui->speed == 0) return;
+    void *game = AoeBaseGame(g), *draw = game ? g->drawSystem(game) : NULL;
+    if (draw) {
+        ui->w = AOE_AT(int32_t, draw, 0x5cc);
+        ui->h = AOE_AT(int32_t, draw, 0x5d0);
+    }
+    if (!draw || ui->w < 1 || ui->h < 1) { ui->todo.n = 0; AoeUiEnd(ui); return; }
+    if (fresh->n) g->noteActivity(g->telemetry());
+
+    if (ui->lift) {
+        AoeUiTell(g, ui, AoeUiUp, ui->at, 0);
+        AoeUiTell(g, ui, AoeUiLeave, ui->at, 0);
+        AoeUiEnd(ui);
+        return;
+    }
+    int done = 0;
+    while (done < ui->todo.n && !ui->lift) AoeUiAct(g, ui, &ui->todo.a[done++], now);
+    memmove(ui->todo.a, ui->todo.a + done, (size_t)(ui->todo.n - done) * sizeof(AoeAct));
+    ui->todo.n -= done;
+
+    if (ui->state == AoeUiOpen && ui->zone == AoeZoneMenu && !ui->held && now - ui->began > AoeMenuHold) {
+        bool fixed, ignored;
+        ui->held = true;
+        if (!AoeListUnder(g, false, &fixed) && !AoeListUnder(g, true, &ignored)) AoeUiPress(g, ui, ui->start);
+    }
+    if (ui->state == AoeUiFree && ui->speed != 0) {
+        double dt = now - ui->tick, k = exp(-dt / AoeListGlide);
+        ui->tick = now;
+        bool on = AoeListMove(g, ui, ui->offset - ui->speed * AoeListGlide * (1 - k) * ui->unit);
+        ui->speed *= k;
+        if (!on || fabs(ui->speed) < 0.01 * ui->h) AoeListDrop(g, ui);
+    }
+}

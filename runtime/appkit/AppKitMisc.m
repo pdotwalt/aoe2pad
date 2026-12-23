@@ -87,7 +87,7 @@ extern CGPoint AoeUIKitPointerPosition(void);
 static NSCursor *AoeCurrentCursor;
 static UIImageView *AoeCursorView;
 static CADisplayLink *AoeCursorLink;
-static BOOL AoeShowBitmapCursor = YES;
+static BOOL AoeShowBitmapCursor;        // only a mouse or trackpad brings the cursor
 
 void AoeSetHardwareCursorVisible(BOOL visible) {
     AoeShowBitmapCursor = visible;

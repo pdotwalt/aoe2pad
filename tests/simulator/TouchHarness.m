@@ -1,10 +1,12 @@
-// Drives the real touch code in an iPad simulator against a stand-in game. The stand-in keeps the
-// few values the bridge reads at the same places as the game, and logs every mouse event it gets.
-// Scripted fingers, Pencil and mouse go in; the script checks what comes out. See run.sh.
+// Drives the real touch code in an iPad simulator against the stand-in game (StandInGame.h), which
+// notes what its functions are told. Mouse events are noted as "mouse ...": touch may not cause any
+// once the bridge is on. Scripted fingers, Pencil and mouse go in; the script checks what comes out.
+// See run.sh.
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 #include <sys/mman.h>
 #include "GameBridge.h"
+#include "StandInGame.h"
 #include "RenderScale.h"
 
 @interface NSEvent : NSObject
@@ -34,112 +36,19 @@ extern void AoeInstallTouchPointer(void);
 void AoeBootLog(const char *fmt, ...) { (void)fmt; }
 void AoeBeginCleanProcessExit(void) {}
 
-// --- The stand-in game ---
+extern CGPoint AoeUIKitPointerPosition(void);
+@interface NSImage : NSObject
+- (instancetype)initWithCGImage:(CGImageRef)image size:(CGSize)size;
+@end
+@interface NSCursor : NSObject
+- (instancetype)initWithImage:(NSImage *)image hotSpot:(CGPoint)point;
+- (void)set;
+@end
 
-static uint8_t *Base, *Game_, *Player, *View_, *Screen_, *Prefs, *Program, *Settings, *SettingNode, *Areas;
-static uint8_t *MUnit, *MVillager, *MHouse, *Knight, *Villager, *House;
 static NSMutableArray<NSString *> *Log;
-static CGFloat Scale;
-static double PxW, PxH;
 static UIWindow *Win;
 static UIView *Host;
-enum { UnitX = 700, UnitY = 420, HouseX = 1000, HouseY = 420 };     // points
-
-static void note(NSString *f, ...) {
-    va_list a;
-    va_start(a, f);
-    [Log addObject:[[NSString alloc] initWithFormat:f arguments:a]];
-    va_end(a);
-}
-static uint8_t *block(size_t n) { return calloc(1, n); }
-
-static uint64_t gUpdate(void *v) { (void)v; return 0; }
-static float gActualZoom(void *g) { return AOE_AT(float, g, 0xaa8) * 2; }
-static float gOut(int x) { (void)x; return 0.75f; }
-static float gIn(int x) { (void)x; return 1.25f; }
-static void gSetZoom(void *g, float z, int now, uint64_t us) { (void)now; (void)us; AOE_AT(float, g, 0xaa8) = z; }
-static void gSetLoc(void *p, float x, float y, int f) {
-    (void)f;
-    AOE_AT(float, p, 0x210) = MIN(MAX(x, 0), 119.5f);
-    AOE_AT(float, p, 0x214) = MIN(MAX(y, 0), 119.5f);
-}
-static void gSetMode(void *g, int m, int s) { (void)s; AOE_AT(int32_t, g, 0xa88) = m; note(@"mode %d", m); }
-static void gUnselect(void *p, int all) { (void)all; AOE_AT(int32_t, p, 0x474) = 0; AOE_AT(void *, p, 0x290) = NULL; }
-static void gPanel(void *v, void *o) { (void)v; (void)o; }
-static void gEndDrag(void *v) { AOE_AT(int32_t, v, 0x218) = 0; }
-
-static void *objectAt(double x, double y) {
-    x /= Scale; y /= Scale;
-    if (hypot(x - UnitX, y - UnitY) < 20) return Knight;
-    if (hypot(x - HouseX, y - HouseY) < 30) return House;
-    return NULL;
-}
-static int gPick(void *v, int what, int filter, void *cursor, void *info, void *skip, int a, int b, void *c) {
-    (void)v; (void)filter; (void)skip; (void)a; (void)b; (void)c;
-    void *o = objectAt(AOE_AT(int32_t, cursor, 0), AOE_AT(int32_t, cursor, 4));
-    AOE_AT(void *, info, 0x10) = o;
-    return o ? 2 : (what & 1);
-}
-static void choose(uint8_t *unit) {
-    AOE_AT(void *, Player, 0x290) = unit;
-    AOE_AT(int32_t, Player, 0x474) = unit ? 1 : 0;
-}
-static int gLeftUp(void *v, void *e) {
-    (void)v;
-    int x = AOE_AT(int16_t, e, 8), y = AOE_AT(int16_t, e, 0xa);
-    void *o = objectAt(x, y);
-    BOOL oneButton = AOE_AT(int32_t, SettingNode, 0x14) == 0;
-    int mode = AOE_AT(int32_t, Game_, 0xa88);
-    if (mode == 7) { note(@"place"); return 1; }
-    if (mode) { note(@"target"); return 1; }
-    if (oneButton && AOE_AT(int32_t, Player, 0x474) && !o) { note(@"order"); return 1; }
-    choose(o);
-    note(o ? @"select" : @"deselect");
-    return 1;
-}
-
-static void buildGame(void) {
-    Base = mmap(NULL, 0x5a00000, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
-    uint8_t **all[] = { &Game_, &Player, &View_, &Screen_, &Prefs, &Program, &Settings, &SettingNode, &Areas,
-                        &MUnit, &MVillager, &MHouse, &Knight, &Villager, &House };
-    for (size_t i = 0; i < sizeof(all) / sizeof(*all); i++) *all[i] = block(0x2000);
-    AOE_AT(void *, Base, AoeAtBaseGame) = Game_;
-    AOE_AT(void *, Base, AoeAtScreen) = Screen_;
-    AOE_AT(void *, Base, AoeAtSettings) = Settings;
-    AOE_AT(void *, Settings, 0x40) = SettingNode;
-    AOE_AT(int32_t, SettingNode, 0x10) = 3;
-    AOE_AT(int32_t, SettingNode, 0x14) = 1;
-    AOE_AT(void *, Game_, 0x388) = Prefs;
-    AOE_AT(uint8_t, Prefs, 0x381) = 1;
-    AOE_AT(void *, Game_, 0x500) = Program;
-    AOE_AT(int32_t, Program, 8) = 1;
-    AOE_AT(float, Game_, 0xaa8) = 1;
-    AOE_AT(float, Game_, 0xaac) = 1;
-    AOE_AT(float, Game_, 0xab0) = 96;
-    AOE_AT(void *, Screen_, 0xa48) = View_;
-    AOE_AT(void *, View_, 0x158) = Player;
-    AOE_AT(int32_t, View_, 0x198) = (int)PxW;
-    AOE_AT(int32_t, View_, 0x19c) = (int)PxH;
-    AOE_AT(float, Player, 0x210) = AOE_AT(float, Player, 0x214) = 60;
-    // HUD: a bar on top and the panel at the bottom.
-    int32_t top[4] = { 0, 0, (int)PxW, (int)(PxH * 0.05) }, low[4] = { 0, (int)(PxH * 0.8), (int)PxW, (int)PxH };
-    memcpy(Areas + 0x28, top, 16);
-    AOE_AT(void *, Areas, 0) = Areas + 0x100;
-    memcpy(Areas + 0x128, low, 16);
-    AOE_AT(void *, Screen_, 0xd20) = Areas;
-    uint8_t *m[] = { MUnit, MVillager, MHouse }, *o[] = { Knight, Villager, House };
-    for (int i = 0; i < 3; i++) {
-        AOE_AT(uint8_t, m[i], 8) = i == 2 ? 0x50 : 0x46;
-        AOE_AT(uint16_t, m[i], 0x20) = i == 1 ? 4 : 12;
-        AOE_AT(int16_t, m[i], 0x4a) = 100;
-        AOE_AT(void *, o[i], 0x10) = m[i];
-        AOE_AT(void *, o[i], 0x20) = Player;
-        AOE_AT(uint8_t, o[i], 0x164) = 2;
-        AOE_AT(float, o[i], 0x118) = 100;
-    }
-    AoeGame g = { Base, gUpdate, gLeftUp, gSetLoc, gSetZoom, gActualZoom, gOut, gIn, gSetMode, gUnselect, gPanel, gPick, gEndDrag };
-    AoeBridgeAttach(&g);
-}
+static void standInNote(const char *line) { [Log addObject:@(line)]; }
 
 @interface StandInView : NSView
 @end
@@ -148,7 +57,7 @@ static int Downs, Ups;
 static void mouse(NSString *name, NSEvent *e) {
     CGFloat h = Host.bounds.size.height;
     CGPoint p = CGPointMake(e.locationInWindow.x, h - e.locationInWindow.y);
-    note(@"%@ %.0f,%.0f%@%@", name, p.x, p.y, e.clickCount > 1 ? @" x2" : @"", e.modifierFlags ? @" shift" : @"");
+    note("mouse %s %.0f,%.0f%s%s", name.UTF8String, p.x, p.y, e.clickCount > 1 ? " x2" : "", e.modifierFlags ? " shift" : "");
 }
 - (void)mouseDown:(NSEvent *)e { Downs++; mouse(@"down", e); }
 - (void)mouseDragged:(NSEvent *)e { mouse(@"drag", e); }
@@ -156,19 +65,16 @@ static void mouse(NSString *name, NSEvent *e) {
 - (void)rightMouseDown:(NSEvent *)e { Downs++; mouse(@"rdown", e); }
 - (void)rightMouseDragged:(NSEvent *)e { mouse(@"rdrag", e); }
 - (void)rightMouseUp:(NSEvent *)e { Ups++; mouse(@"rup", e); }
-- (void)scrollWheel:(NSEvent *)e { note(@"wheel %+.0f", e.deltaY); }
-- (void)keyDown:(NSEvent *)e { note(@"key %d", e.keyCode); }
+- (void)scrollWheel:(NSEvent *)e { note("mouse wheel %+.0f", e.deltaY); }
+- (void)keyDown:(NSEvent *)e { note("key %d", e.keyCode); }
 - (void)keyUp:(NSEvent *)e { (void)e; }
 - (void)mouseUp:(NSEvent *)e {
     Ups++;
     mouse(@"up", e);
     if (!Base) return;
-    CGFloat h = self.deHost.bounds.size.height;
-    uint8_t ev[64] = {0};
-    AOE_AT(int16_t, ev, 8) = (int16_t)(e.locationInWindow.x * Scale);
-    AOE_AT(int16_t, ev, 0xa) = (int16_t)((h - e.locationInWindow.y) * Scale);
-    CGFloat y = AOE_AT(int16_t, ev, 0xa);
-    if (y >= PxH * 0.05 && y < PxH * 0.8 && !AOE_AT(uint8_t, Screen_, 0xcd4)) AoeBridgeLeftUp(View_, ev);
+    CGFloat h = self.deHost.bounds.size.height, y = (h - e.locationInWindow.y) * Scale;
+    AoeEvent ev = { .type = AoeLeftButton, .kind = AoeKindUp, .x = (int16_t)(e.locationInWindow.x * Scale), .y = (int16_t)y };
+    if (y >= PxH * 0.05 && y < PxH * 0.8 && !AOE_AT(uint8_t, Screen_, 0xcd4)) gLeftUp(View_, &ev);
 }
 @end
 
@@ -190,6 +96,16 @@ static void mouse(NSString *name, NSEvent *e) {
 @end
 @implementation FakeEvent
 - (UIEventButtonMask)buttonMask { return self.mask; }
+@end
+
+@interface FakeHover : UIHoverGestureRecognizer
+@property(nonatomic) CGPoint at;
+@property(nonatomic) UIGestureRecognizerState phase;
+@end
+@implementation FakeHover
+- (CGPoint)locationInView:(UIView *)v { return v && ![v isKindOfClass:UIWindow.class] ? [v convertPoint:self.at fromView:v.window] : self.at; }
+- (UIGestureRecognizerState)state { return self.phase; }
+- (CGFloat)zOffset { return self.phase == UIGestureRecognizerStateEnded ? 0 : 0.5; }
 @end
 
 static FakeEvent *Ev;
@@ -220,6 +136,16 @@ static void slide(FakeTouch *t, double x, double y, int steps) {
     for (int i = 1; i <= steps; i++) { to(t, a.x + (x - a.x) * i / steps, a.y + (y - a.y) * i / steps); rest(0.008); }
 }
 static void lift(FakeTouch *t) { onMain(^{ [Host touchesEnded:[NSSet setWithObject:t] withEvent:Ev]; InputFrame = Frames; }); }
+static void hover(double x, double y, UIGestureRecognizerState phase) {
+    static FakeHover *g;
+    onMain(^{
+        if (!g) g = [FakeHover new];
+        g.at = CGPointMake(x, y);
+        g.phase = phase;
+        [Host performSelector:@selector(handlePencilHover:) withObject:g];
+        InputFrame = Frames;
+    });
+}
 static void tap(double x, double y) { FakeTouch *t = finger(x, y); rest(0.05); lift(t); rest(0.12); }
 
 // --- Checking ---
@@ -230,22 +156,32 @@ static NSMutableString *Report;
 
 static NSString *seen(void) {
     // The game reads its events once per frame: let it get to the last one.
-    for (int i = 0; i < 400 && *(volatile int *)&Frames < InputFrame + 2; i++) usleep(5000);
+    for (int i = 0; i < 400 && *(volatile int *)&Frames < InputFrame + 5; i++) usleep(5000);
     __block NSString *s;
     onMain(^{ s = [Log componentsJoinedByString:@" | "]; });
     return s;
 }
+static BOOL has(NSString *s) { return [seen() containsString:s]; }
+static void check(BOOL ok, NSString *what);
+static void clear(void) { onMain(^{ [Log removeAllObjects]; Downs = Ups = 0; }); }
+static BOOL MouseUsed;
+static int Imitated;
+static void dialog(BOOL open) {
+    onMain(^{ AOE_AT(uint8_t, Screen_, 0xcd4) = open; Ui_.menuTakes = open; Ui_.panelTakes = !open; });
+}
 static void fresh(uint8_t *unit, int mode) {
+    if (!MouseUsed && (has(@"mouse") || has(@"key"))) { Imitated++; check(NO, @"touch caused a mouse or key event"); }
+    MouseUsed = NO;
     rest(0.4);
+    dialog(NO);
     onMain(^{
         choose(unit);
         AOE_AT(int32_t, Game_, 0xa88) = mode;
-        AOE_AT(uint8_t, Screen_, 0xcd4) = 0;
         AOE_AT(float, Player, 0x210) = AOE_AT(float, Player, 0x214) = 60;
         AOE_AT(float, Game_, 0xaa8) = 1;
     });
     rest(0.1);
-    onMain(^{ [Log removeAllObjects]; Downs = Ups = 0; });
+    clear();
 }
 static void check(BOOL ok, NSString *what) {
     ok ? Passed++ : Failed++;
@@ -253,7 +189,6 @@ static void check(BOOL ok, NSString *what) {
     [Report appendString:line];
     printf("%5.1f %s", CACurrentMediaTime() - Began, line.UTF8String);
 }
-static BOOL has(NSString *s) { return [seen() containsString:s]; }
 static void balanced(NSString *what) {
     __block BOOL ok;
     onMain(^{ ok = Downs == Ups; });
@@ -274,6 +209,19 @@ static AoeVec tileAt(double x, double y) {
     return (AoeVec){ v.x + t.x, v.y + t.y };
 }
 static double off(AoeVec tile, double x, double y) { CGPoint p = onScreen(tile); return hypot(p.x - x, p.y - y); }
+
+static CGPoint pointer(void) { __block CGPoint p; onMain(^{ p = AoeUIKitPointerPosition(); }); return p; }
+static BOOL pointerAt(double x, double y) {
+    __block CGPoint p;
+    onMain(^{ p = [Win convertPoint:AoeUIKitPointerPosition() fromCoordinateSpace:Win.screen.coordinateSpace]; });
+    return hypot(p.x - x, p.y - y) < 1.5;
+}
+static BOOL noPointer(void) { CGPoint p = pointer(); return p.x < -500 && p.y < -500; }
+static BOOL cursorShown(void) {
+    __block BOOL shown = NO;
+    onMain(^{ for (UIView *v in Win.subviews) if ([v isKindOfClass:UIImageView.class] && !v.hidden) shown = YES; });
+    return shown;
+}
 
 static void shot(NSString *name) {
     rest(0.35);
@@ -305,8 +253,26 @@ static void pushKey(NSString *name, double held) {
     rest(0.12);
 }
 
+static NSCursor *Cursor;
+static NSUInteger count(NSString *prefix) {
+    seen();
+    __block NSUInteger n = 0;
+    onMain(^{ for (NSString *s in Log) n += [s hasPrefix:prefix]; });
+    return n;
+}
+
 static void script(void) {
     double W = Win.bounds.size.width, H = Win.bounds.size.height;
+
+    // The game sets its cursor whatever is in use. Only a mouse may bring it on screen.
+    onMain(^{
+        UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(32, 32)];
+        UIImage *i = [r imageWithActions:^(UIGraphicsImageRendererContext *c) { [UIColor.redColor setFill]; [c fillRect:CGRectMake(0, 0, 32, 32)]; }];
+        Cursor = [[NSCursor alloc] initWithImage:[[NSImage alloc] initWithCGImage:i.CGImage size:CGSizeMake(32, 32)] hotSpot:CGPointZero];
+        [Cursor set];
+    });
+    rest(0.1);
+    check(!cursorShown() && noPointer(), @"at the start there is no cursor and no pointer");
 
     // Without the bridge: same gestures through mouse events.
     check(!AoeBridgeActive(), @"unknown executable: the bridge stays off");
@@ -314,24 +280,24 @@ static void script(void) {
     onMain(^{ [NSNotificationCenter.defaultCenter postNotificationName:@"AoeMatchActiveDidChange" object:nil]; });
     [Report appendFormat:@"first build of the rails: %.2f s\n", CACurrentMediaTime() - t0];
     rest(0.2);
-    onMain(^{ [Log removeAllObjects]; });
+    clear();
     tap(500, 400);
-    check(has(@"down 500,400") && has(@"up 500,400") && !has(@"rdown"), @"fallback: tap clicks");
+    check(has(@"mouse down 500,400") && has(@"mouse up 500,400") && !has(@"mouse rdown"), @"fallback: tap clicks");
     FakeTouch *f = finger(500, 400);
     slide(f, 700, 420, 30);
     rest(0.5);
     lift(f);
     rest(0.8);
-    check(has(@"rdown") && has(@"rdrag") && has(@"rup"), @"fallback: drag scrolls with the right button");
+    check(has(@"mouse rdown") && has(@"mouse rdrag") && has(@"mouse rup"), @"fallback: drag scrolls with the right button");
     balanced(@"fallback drag");
-    onMain(^{ [Log removeAllObjects]; });
+    clear();
     f = finger(500, 400);
     slide(f, 700, 400, 6);
     lift(f);
     tap(600, 300);
     rest(0.8);
-    check(!has(@"down 600,300"), @"fallback: a touch stops the gliding map and clicks nothing");
-    onMain(^{ [Log removeAllObjects]; });
+    check(!has(@"mouse down 600,300"), @"fallback: a touch stops the gliding map and clicks nothing");
+    clear();
     f = finger(500, 400);
     slide(f, 560, 400, 6);
     rest(0.12);
@@ -339,11 +305,19 @@ static void script(void) {
     tap(600, 300);
     rest(0.8);
     NSString *all = seen();
-    check([all rangeOfString:@"down 600,300"].location > [all rangeOfString:@"rup"].location && has(@"down 600,300"),
+    check([all rangeOfString:@"mouse down 600,300"].location > [all rangeOfString:@"mouse rup"].location && has(@"mouse down 600,300"),
           @"fallback: a tap right after a drag waits for the right button");
     balanced(@"fallback drag + tap");
 
-    onMain(^{ buildGame(); });
+    check(!cursorShown(), @"fallback: no cursor either");
+    clear();
+
+    onMain(^{
+        buildGame(mmap(NULL, 0x5b00000, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0));
+        AoeGame g = standInGame();
+        AoeBridgeAttach(&g);
+        Ui_.menuTakes = 0;
+    });
     rest(0.3);
     shot(@"1-first-match-guide");
     onMain(^{
@@ -352,26 +326,25 @@ static void script(void) {
 
     fresh(NULL, 0);
     tap(UnitX, UnitY);
-    check(has(@"select"), @"tap on a unit selects it");
+    check([seen() isEqualToString:@"select"], @"tap on a unit selects it");
     fresh(Knight, 0);
     tap(500, 300);
-    check(has(@"order") && !has(@"deselect") && !has(@"rdown"), @"units selected: tap on the ground orders");
+    check([seen() isEqualToString:@"move to 500,300"], @"units selected: tap on the ground orders");
+    check(noPointer() && !cursorShown(), @"no pointer and no cursor afterwards");
     check(AOE_AT(int32_t, SettingNode, 0x14) == 1, @"the player's mouse setting is untouched afterwards");
     fresh(Villager, 0);
     tap(HouseX, HouseY);
-    check(has(@"select") && !has(@"order"), @"villagers selected: tap on your own house opens it");
+    check([seen() isEqualToString:@"select"], @"villagers selected: tap on your own house opens it");
     fresh(House, 0);
     tap(500, 300);
-    check(has(@"deselect"), @"building selected: tap on the ground closes it");
+    check([seen() isEqualToString:@"deselect"], @"building selected: tap on the ground closes it");
     fresh(Knight, 0);
     for (int i = 0; i < 5; i++) { FakeTouch *t = finger(400 + 60 * i, 300 + 20 * i); rest(0.02); lift(t); rest(0.02); }
-    rest(0.15);
-    onMain(^{ NSUInteger n = 0; for (NSString *s in Log) n += [s isEqualToString:@"order"]; check(n == 5, @"five very quick taps are five orders"); });
-    balanced(@"quick taps");
+    check(count(@"move to") == 5, @"five very quick taps are five orders");
     fresh(NULL, 0);
     tap(UnitX, UnitY);
     tap(UnitX + 6, UnitY + 4);
-    check(has(@"down 700,420 x2"), @"double tap is a double click on the same spot");
+    check(has(@"select | select all of that kind"), @"double tap selects all of that kind");
 
     // Map
     fresh(Knight, 0);
@@ -389,7 +362,7 @@ static void script(void) {
     AoeCamView a = camera();
     rest(0.3);
     check(off(tileAt(500, 400), 500, 400) < 0.1 && fabs(camera().x - a.x) < 1e-3, @"resting before the lift: the map stays");
-    check(!has(@"down") && !has(@"order") && !has(@"rdown"), @"dragging the map sends no clicks");
+    check(!seen().length, @"dragging the map does nothing else");
 
     fresh(Knight, 0);
     f = finger(500, 400);
@@ -407,7 +380,7 @@ static void script(void) {
     a = camera();
     rest(0.2);
     b = camera();
-    check(hypot(a.x - b.x, a.y - b.y) < 1e-3 && !has(@"order"), @"a touch stops the gliding map and orders nothing");
+    check(hypot(a.x - b.x, a.y - b.y) < 1e-3 && !seen().length, @"a touch stops the gliding map and orders nothing");
 
     fresh(Knight, 0);
     f = finger(500, 400);
@@ -428,7 +401,7 @@ static void script(void) {
     check(hypot(a.x - b.x, a.y - b.y) < 0.05, @"lifting one of two fingers does not make the map jump");
     lift(g);
     rest(0.2);
-    check(!has(@"down") && !has(@"order") && !has(@"wheel") && AOE_AT(int32_t, Player, 0x474) == 1, @"two fingers on the map send no clicks");
+    check(!seen().length && AOE_AT(int32_t, Player, 0x474) == 1, @"two fingers on the map do nothing else");
 
     fresh(Knight, 0);
     f = finger(500, 400);
@@ -439,35 +412,36 @@ static void script(void) {
     rest(0.02);
     lift(g);
     rest(0.15);
-    check(AOE_AT(int32_t, Player, 0x474) == 0 && !has(@"down"), @"two-finger tap deselects without a click");
+    check(AOE_AT(int32_t, Player, 0x474) == 0 && !seen().length, @"two-finger tap deselects");
 
     // Hold
     fresh(Knight, 0);
     f = finger(500, 300);
     rest(0.36);
     lift(f);
-    rest(0.1);
-    check(has(@"rdown 500,300") && has(@"rup 500,300") && !has(@"| down"), @"hold and lift is a right click");
+    check([seen() isEqualToString:@"order to 500,300"], @"hold and lift is always an order");
     fresh(NULL, 0);
     f = finger(500, 300);
     rest(0.36);
     slide(f, 760, 460, 12);
     lift(f);
-    rest(0.1);
-    check(has(@"down 500,300") && has(@"up 760,460") && !has(@"rdown"), @"hold and drag draws the box from the first point");
-    balanced(@"box");
+    check([seen() isEqualToString:@"box from 500,300 | box to 760,460"], @"hold and drag draws the box from the first point");
 
     // Placing
+    fresh(NULL, 0);
+    check(noPointer(), @"no pointer before a building is placed");
     fresh(Villager, 7);
+    check(pointerAt(W / 2, H * 0.43), @"placing: the building waits in the middle of the map");
     f = finger(500, 300);
     rest(0.4);
     slide(f, 620, 380, 10);
-    check(!has(@"down") && has(@"move 620,380"), @"placing: the building follows the finger");
+    check(!seen().length && pointerAt(620, 380) && !cursorShown(), @"placing: the building follows the finger");
     shot(@"5-placing");
     lift(f);
-    rest(0.1);
-    check(has(@"down 620,380") && has(@"place"), @"placing: lift sets it down");
-    balanced(@"placing");
+    check([seen() isEqualToString:@"set down 620,380 | built 620,380"], @"placing: lift sets it down");
+    onMain(^{ AOE_AT(int32_t, Game_, 0xa88) = 0; });
+    rest(0.15);
+    check(noPointer(), @"placing: afterwards the pointer is gone again");
     fresh(Villager, 7);
     f = finger(500, 400);
     g = finger(640, 420);
@@ -475,87 +449,106 @@ static void script(void) {
     slide(g, 700, 460, 8);
     lift(f);
     lift(g);
-    rest(0.15);
-    check(!has(@"down") && AOE_AT(int32_t, Game_, 0xa88) == 7, @"placing: two fingers move the map, nothing is placed");
+    check(!seen().length && AOE_AT(int32_t, Game_, 0xa88) == 7, @"placing: two fingers move the map, nothing is placed");
     fresh(Villager, 7);
     pushKey(@"Cancel", 0.05);
     check(has(@"mode 0") && AOE_AT(int32_t, Player, 0x474) == 1, @"placing: Cancel leaves it and keeps the selection");
     fresh(Villager, 0x15);
     f = finger(500, 300);
     slide(f, 700, 340, 10);
-    check(has(@"down 500,300"), @"walls: the line starts where the finger landed");
+    check(has(@"set down 500,300"), @"walls: the line starts where the finger landed");
     lift(f);
-    rest(0.05);
-    check(has(@"up 700,340"), @"walls: and ends where it lifts");
+    check(has(@"built 700,340"), @"walls: and ends where it lifts");
     fresh(Knight, 137);
     f = finger(500, 300);
     slide(f, 600, 300, 8);
     lift(f);
-    check(!has(@"down"), @"choosing a target: dragging still moves the map");
+    check(!seen().length, @"choosing a target: dragging still moves the map");
     rest(1.8);
     tap(520, 320);
-    check(has(@"target"), @"choosing a target: tap confirms");
+    check([seen() isEqualToString:@"set down 520,320 | target 520,320"], @"choosing a target: tap confirms");
 
-    // HUD
+    // Panels
     double py = H * 0.9;
+    int row = (int)lrint(py);
     fresh(Knight, 0);
     f = finger(200, py);
     rest(0.05);
-    check(has(@"move 200") && !has(@"down"), @"HUD: touch highlights first");
+    check([seen() isEqualToString:[NSString stringWithFormat:@"panel at 200,%d", row]], @"panel: touch highlights first");
     lift(f);
-    rest(0.05);
-    check(has(@"down 200"), @"HUD: lift clicks");
+    check(count(@"panel down 200") == 1 && count(@"panel up 200") == 1 && [seen() hasSuffix:@"panel left alone"], @"panel: lift presses, and nothing stays lit");
     fresh(Knight, 0);
     f = finger(200, py);
     rest(0.6);
     lift(f);
-    rest(0.1);
-    check(!has(@"down"), @"HUD: resting on a button only shows its tooltip");
+    check(!has(@"panel down") && has(@"panel left alone"), @"panel: resting on a button only shows its tooltip");
     fresh(Knight, 0);
     f = finger(200, py);
     slide(f, 200, H * 0.5, 10);
     lift(f);
-    rest(0.1);
-    check(!has(@"down") && !has(@"order"), @"HUD: sliding off a button cancels");
+    check(!has(@"panel down") && !has(@"move to"), @"panel: sliding off a button cancels");
     fresh(Knight, 0);
     f = finger(W * 0.9, py);
     rest(0.1);
-    check(has(@"down"), @"minimap: jumps on touch");
+    check(has(@"panel down") && !has(@"panel up"), @"minimap: jumps on touch");
     slide(f, W * 0.93, py + 10, 5);
+    rest(0.05);
+    check(has(@"panel at") && !has(@"panel up"), @"minimap: follows the finger");
     lift(f);
-    rest(0.1);
-    check(has(@"drag"), @"minimap: follows the finger");
-    balanced(@"HUD");
+    check(has(@"panel up"), @"minimap: and lets go");
 
     // Menus
     fresh(Knight, 0);
-    onMain(^{ AOE_AT(uint8_t, Screen_, 0xcd4) = 1; });
+    dialog(YES);
     rest(0.1);
     shot(@"6-menu-no-rails");
-    tap(600, 400);
-    check(has(@"down 600,400") && !has(@"order"), @"menu: tap clicks");
-    onMain(^{ [Log removeAllObjects]; });
-    f = finger(600, 400);
-    slide(f, 600, 250, 12);
+    tap(900, 700);
+    check([seen() isEqualToString:@"menu down 900,700 | menu up 900,700 | menu left alone"], @"menu: tap presses, and nothing stays lit");
+    clear();
+    f = finger(200, 560);
+    slide(f, 200, 300, 26);
+    rest(0.15);
+    double shift = AOE_AT(float, List_, 0x1e0);
+    check(fabs(shift - 250) < 12, [NSString stringWithFormat:@"menu: the list moves with the finger (finger 260 pt, list %.0f)", shift]);
     lift(f);
-    rest(0.1);
-    check(has(@"wheel -1") && !has(@"down"), @"menu: vertical drag scrolls the list");
-    rest(1.5);
-    onMain(^{ [Log removeAllObjects]; });
-    f = finger(600, 400);
-    slide(f, 760, 405, 12);
+    rest(0.2);
+    check(fabs(AOE_AT(float, List_, 0x1e0) - shift) < 1 && !has(@"menu down"), @"menu: it stays where the finger left it, nothing is pressed");
+    f = finger(200, 560);
+    slide(f, 200, 300, 10);
     lift(f);
+    rest(0.06);
+    shift = AOE_AT(float, List_, 0x1e0);
+    rest(0.2);
+    double glided = AOE_AT(float, List_, 0x1e0) - shift;
+    check(glided > 20, [NSString stringWithFormat:@"menu: a flick lets the list glide on (%.0f pt)", glided]);
+    f = finger(200, 400);
     rest(0.1);
-    check(has(@"down 600,400") && has(@"up 760,405") && !has(@"wheel"), @"menu: sideways drag moves a slider");
+    shift = AOE_AT(float, List_, 0x1e0);
+    rest(0.1);
+    lift(f);
+    rest(0.2);
+    check(AOE_AT(float, List_, 0x1e0) == shift && !has(@"menu down"), @"menu: a touch stops the list and presses nothing");
+    clear();
+    f = finger(750, 320);
+    slide(f, 900, 322, 12);
+    lift(f);
+    check(has(@"menu down 750,320") && has(@"menu up 900,322"), @"menu: a slider follows the finger from where it landed");
     fresh(Knight, 0);
     f = finger(500, 300);
     slide(f, 560, 300, 6);
-    onMain(^{ AOE_AT(uint8_t, Screen_, 0xcd4) = 1; });
+    dialog(YES);
     rest(0.1);
     slide(f, 700, 300, 6);
     lift(f);
+    check(!seen().length, @"a dialog opening under the finger ends the gesture");
+    fresh(NULL, 0);
+    f = finger(500, 300);
+    rest(0.36);
+    slide(f, 600, 400, 6);
+    dialog(YES);
     rest(0.1);
-    check(!has(@"down") && !has(@"order"), @"a dialog opening under the finger ends the gesture");
+    lift(f);
+    check(has(@"box dropped") && !has(@"menu"), @"a dialog opening during a box drops the box");
 
     // Pencil
     fresh(NULL, 0);
@@ -565,8 +558,7 @@ static void script(void) {
     slide(f, 720, 460, 5);
     lift(g);
     lift(f);
-    rest(0.1);
-    check(has(@"down 500,300") && has(@"up 720,460") && !has(@"down 900"), @"Pencil drag draws a box at once, the resting hand is ignored");
+    check([seen() isEqualToString:@"box from 500,300 | box to 720,460"], @"Pencil drag draws a box at once, the resting hand is ignored");
     fresh(Knight, 0);
     f = finger(900, 500);
     rest(0.02);
@@ -574,27 +566,41 @@ static void script(void) {
     rest(0.04);
     lift(g);
     lift(f);
-    rest(0.1);
-    check(has(@"down 500,300") && has(@"order") && !has(@"down 900"), @"Pencil tap orders, also with the hand already down");
+    check([seen() isEqualToString:@"move to 500,300"], @"Pencil tap orders, also with the hand already down");
+    fresh(Knight, 0);
+    hover(500, 300, UIGestureRecognizerStateBegan);
+    hover(520, 310, UIGestureRecognizerStateChanged);
+    check(pointerAt(520, 310) && !cursorShown() && keyNamed(@"Idle"), @"Pencil above the map: the game sees where, no cursor, the rails stay");
+    hover(200, py, UIGestureRecognizerStateChanged);
+    check(has(@"panel at 200") && noPointer(), @"Pencil above a panel lights up what is there");
+    hover(0, 0, UIGestureRecognizerStateEnded);
+    check([seen() hasSuffix:@"panel left alone"] && noPointer(), @"Pencil away: nothing stays lit");
 
     // Mouse
     fresh(Knight, 0);
+    MouseUsed = YES;
     onMain(^{ Ev.mask = UIEventButtonMaskPrimary; });
     f = press(500, 300, UITouchTypeIndirectPointer);
-    check(has(@"move 500,300 | down 500,300") || (rest(0.02), has(@"move 500,300 | down 500,300")), @"mouse: the button goes down at once");
+    rest(0.02);
+    check(has(@"mouse move 500,300 | mouse down 500,300"), @"mouse: the button goes down at once");
+    check(cursorShown(), @"mouse: the game's cursor is there");
     slide(f, 520, 310, 4);
     onMain(^{ Ev.mask = 0; });
     lift(f);
     rest(0.05);
-    onMain(^{ NSUInteger n = 0; for (NSString *s in Log) n += [s hasPrefix:@"drag"]; check(n == 4, @"mouse: every movement arrives"); });
-    check(has(@"up 520,310") && has(@"deselect") && !has(@"order"), @"mouse: a click keeps the mouse rules of the game");
-    onMain(^{ [Log removeAllObjects]; Ev.mask = UIEventButtonMaskSecondary; });
+    check(count(@"mouse drag") == 4, @"mouse: every movement arrives");
+    check(has(@"mouse up 520,310") && has(@"deselect") && !has(@"move to"), @"mouse: a click keeps the mouse rules of the game");
+    clear();
+    onMain(^{ Ev.mask = UIEventButtonMaskSecondary; });
     f = press(500, 300, UITouchTypeIndirectPointer);
     onMain(^{ Ev.mask = 0; });
     lift(f);
     rest(0.05);
-    check(has(@"rdown 500,300") && has(@"rup 500,300"), @"mouse: right click stays a right click");
+    check(has(@"mouse rdown 500,300") && has(@"mouse rup 500,300"), @"mouse: right click stays a right click");
     check(keyNamed(@"Idle") == nil, @"mouse: the thumb rails are gone");
+    fresh(NULL, 0);
+    tap(UnitX, UnitY);
+    check(has(@"select") && !cursorShown() && noPointer() && keyNamed(@"Idle"), @"the next touch takes the cursor away and brings the rails back");
 
     // Interruption
     fresh(NULL, 0);
@@ -602,11 +608,10 @@ static void script(void) {
     rest(0.36);
     slide(f, 600, 400, 6);
     onMain(^{ [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:UIApplication.sharedApplication]; });
-    rest(0.1);
-    balanced(@"leaving the app during a box");
+    check(has(@"box dropped"), @"leaving the app during a box drops it");
     lift(f);
     tap(UnitX, UnitY);
-    check(has(@"select"), @"after leaving the app in the middle of a box, touch works on");
+    check([seen() hasSuffix:@"select"], @"after leaving the app in the middle of a box, touch works on");
 
     // Rails
     fresh(NULL, 0);
@@ -617,11 +622,27 @@ static void script(void) {
     shot(@"3-army");
     pushKey(@"Queue", 0.05);
     tap(500, 300);
-    check(has(@"down 500,300 shift"), @"Queue stays on for the next taps");
+    check([seen() isEqualToString:@"move to 500,300 shift"], @"Queue stays on for the next taps");
     pushKey(@"Queue", 0.05);
-    onMain(^{ [Log removeAllObjects]; });
+    clear();
     pushKey(@"Attack", 0.05);
-    check(has(@"key 15"), @"Attack presses the game's own hotkey");
+    check([seen() isEqualToString:@"attack move"], @"Attack runs the game's own command");
+    shot(@"8-tap-the-target");
+    tap(500, 300);
+    check(has(@"target 500,300"), @"and the next tap is its target");
+    fresh(Knight, 0);
+    pushKey(@"Patrol", 0.05);
+    pushKey(@"Stop", 0.05);
+    pushKey(@"Idle", 0.05);
+    pushKey(@"Idle", 0.6);
+    pushKey(@"Town", 0.05);
+    pushKey(@"Army", 0.05);
+    check([seen() isEqualToString:@"patrol | stop | idle 1 | all idle | go to 71 -1 | visible army"], @"every key runs its command once, held keys their second one");
+    clear();
+    pushKey(@"Group", 0.6);
+    pushKey(@"Group", 0.05);
+    check(count(@"make group") == 1 && count(@"group") == 1, @"hold a group key to assign, tap it to select");
+    fresh(Knight, 0);
     pushKey(@"Deselect", 0.05);
     check(AOE_AT(int32_t, Player, 0x474) == 0, @"Deselect deselects");
     fresh(Villager, 0);
@@ -645,6 +666,8 @@ static void script(void) {
     onMain(^{ gone = [[NSClassFromString(@"AoeTouchHUD") performSelector:@selector(shared)] valueForKeyPath:@"palette.hidden"] != nil &&
                      [[[NSClassFromString(@"AoeTouchHUD") performSelector:@selector(shared)] valueForKeyPath:@"palette.hidden"] boolValue]; });
     check(gone, @"the Pencil palette closes with the next touch");
+    fresh(NULL, 0);
+    check(!Imitated, @"in all of this, touch never caused a mouse or key event");
 }
 
 // --- App ---
@@ -728,7 +751,7 @@ static NSWindow *Mac;
     NSApplication *app = [NSApplication sharedApplication];
     NSEvent *e;
     while ((e = [app nextEventMatchingMask:NSUIntegerMax untilDate:nil inMode:nil dequeue:YES])) [app sendEvent:e];
-    if (Base) AoeBridgeFrame(View_);
+    if (Base) { AoeBridgeMenuFrame(NULL, 1 / 60.0f); AoeBridgeFrame(View_); }
 }
 @end
 

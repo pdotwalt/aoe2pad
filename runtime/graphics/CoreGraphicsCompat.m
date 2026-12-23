@@ -11,7 +11,7 @@
 extern uint32_t AoeUIKitDisplayIdentifier(UIScreen *screen);
 extern CGRect AoeUIKitScreenBounds(UIScreen *screen);
 extern CGPoint AoeUIKitPointerPosition(void);
-extern void AoeUIKitSetPointerPosition(CGPoint point);
+extern void AoeUIKitWarpPointer(CGPoint point);
 
 // --- Display Topology & Modes ---
 
@@ -201,7 +201,7 @@ bool CGEventSourceKeyState(int32_t source, uint16_t key) {
 
 int32_t CGWarpMouseCursorPosition(CGPoint point) {
     if (!isfinite(point.x) || !isfinite(point.y)) return 1001;
-    AoeUIKitSetPointerPosition(point);
+    AoeUIKitWarpPointer(point);
     return 0;
 }
 

@@ -3,40 +3,46 @@
 //
 //   Map      finger: tap = select or order, drag = move the map, hold = order, hold + drag = box
 //            two fingers: move + zoom, tap = cancel or deselect
-//            Pencil: tap = select or order, drag = box, hover = the game's own hover
+//            Pencil: tap = select or order, drag = box, hover = the game lights up what is there
 //   Placing  drag moves the building, lift places it; walls are drawn from start to end
-//   Panels   touch highlights, lift clicks, resting shows the game's tooltip without clicking
-//   Menus    tap clicks, vertical drag scrolls, sideways drag or hold + drag holds the button
+//   Panels   touch highlights, lift presses, resting shows the game's tooltip without pressing
+//   Menus    tap presses, drag moves the list or slider under the finger
 //
-// With the game bridge the map follows the fingers exactly and the game decides what a tap means.
-// Without it (TouchFallback.m) both are done with mouse events. All points are in window
-// coordinates.
+// This file only works out what the fingers mean and passes that on with AoeBridgeAct; the game's
+// own functions do the rest (GameBridgeCore.h, GameBridgeMenus.h). There is no pointer. Only while
+// a building is being placed the game is told a position, because it draws the building there.
+//
+// Without the bridge, and in the scenario editor, TouchFallback.m imitates a mouse instead.
+// All points are in window coordinates.
 
 typedef NS_ENUM(NSInteger, AoeTouchState) {
     AoeTouchIdle,
     AoeTouchPending,    // one contact on the map, meaning still open
     AoeTouchHeld,       // it rested: lift orders, slide draws a box
     AoeTouchMap,        // fingers hold the map
-    AoeTouchBox,        // left button is down: selection box or a line of walls
+    AoeTouchBox,        // drawing a selection box or a line of walls
     AoeTouchGhost,      // sliding a building or a target; lift confirms
+    AoeTouchInterface,  // on a panel or a menu
+    AoeTouchDone,       // finished, waiting for all contacts to lift
+    // Without the bridge:
     AoeTouchPanel,      // on the game's HUD
     AoeTouchMenu,       // on a menu, meaning still open
     AoeTouchScroll,     // scrolling a list
-    AoeTouchPress,      // left button is down: minimap, sliders
-    AoeTouchDone        // finished, waiting for all contacts to lift
+    AoeTouchPress       // left button is down: minimap, sliders
 };
 
-static const NSTimeInterval AoeHoldDelay = 0.28, AoePeekDelay = 0.5, AoeMenuHoldDelay = 0.25;
+static const NSTimeInterval AoeHoldDelay = 0.28, AoePeekDelay = 0.5;
 static const NSTimeInterval AoeSecondFingerGrace = 0.045;
-static const NSTimeInterval AoeClickHold = 0.020;       // two 120 Hz frames between down and up
 static const NSTimeInterval AoeTwoFingerTapMax = 0.35, AoeDoubleTapWindow = 0.35;
 static const CGFloat AoeFingerSlop = 9, AoePencilSlop = 5, AoeDoubleTapRadius = 24;
-static const CGFloat AoePinchSlop = 12, AoeScrollNotch = 36;
+static const CGFloat AoePinchSlop = 12;
 static NSString *const AoeMenuTapped = @"AoeMenuTapped";
 static const double AoeGlideCatch = 80;                 // px/s; slower than this a touch is a tap
 
 static struct {
     AoeTouchState state;
+    AoeZone zone;
+    BOOL direct;                    // this touch goes to the game itself
     BOOL pencil, moved, peek;
     NSUInteger generation;          // invalidates timers of earlier touches
     CGPoint start, last;
@@ -52,36 +58,23 @@ static struct {
     CGPoint clickPoint;
     NSTimeInterval clickAt;
     NSInteger clickCount;
-    // Lists
-    CGFloat scrolled, scrollSpeed;
 } T;
 
 static NSMutableArray<UITouch *> *AoeContacts;
+static BOOL AoePencilOver;          // hovering
 static __weak UITouch *AoePrimary;
-static dispatch_block_t AoePendingUp;
 static AoeCamInput AoeCamera;
 static AoeTrail AoeFingerTrail;
-static CADisplayLink *AoeScrollLink;
-
-extern NSString *AoeCurrentCursorName(void);
-extern NSInteger AoeCurrentCursorKind(void);
-extern void AoeUIKitSetPointerOwned(BOOL owned);
-
-static void AoeFlushPendingUp(void) {
-    dispatch_block_t up = AoePendingUp;
-    AoePendingUp = nil;
-    if (up) up();
-}
 
 static void AoeAfter(NSTimeInterval s, dispatch_block_t block) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(s * NSEC_PER_SEC)), dispatch_get_main_queue(), block);
 }
 
-@interface AoeGameViewHost (Sending)
-- (void)touchMouse:(NSUInteger)type at:(CGPoint)windowPoint;
-- (void)clickAt:(CGPoint)pt secondary:(BOOL)secondary count:(NSInteger)count;
-- (void)tapAt:(CGPoint)pt;
+@interface AoeGameViewHost (Shared)
 - (AoeVec)fraction:(CGPoint)windowPoint;
+- (BOOL)pointInHUD:(CGPoint)windowPoint;
+- (BOOL)pointInMinimap:(CGPoint)windowPoint;
+- (void)after:(NSTimeInterval)delay ifStill:(AoeTouchState)state run:(void (^)(AoeGameViewHost *))block;
 @end
 
 #include "TouchFallback.m"
@@ -101,6 +94,11 @@ static void AoeAfter(NSTimeInterval s, dispatch_block_t block) {
     wheel.allowedScrollTypesMask = UIScrollTypeMaskAll;
     wheel.allowedTouchTypes = @[];
     [self addGestureRecognizer:wheel];
+
+    UIHoverGestureRecognizer *hover = [[UIHoverGestureRecognizer alloc] initWithTarget:self action:@selector(handlePencilHover:)];
+    hover.allowedTouchTypes = @[@(UITouchTypePencil)];
+    hover.cancelsTouchesInView = NO;
+    [self addGestureRecognizer:hover];
 
     if (@available(iOS 12.1, *)) {
         UIPencilInteraction *pencil = [UIPencilInteraction new];
@@ -175,27 +173,24 @@ static void AoeAfter(NSTimeInterval s, dispatch_block_t block) {
     return f.x > 0.74 && f.y > 0.72;
 }
 
-// --- Sending to the game ---
+// --- Telling the game ---
 
-- (void)touchMouse:(NSUInteger)type at:(CGPoint)windowPoint {
-    if ([self deferMouse:type at:windowPoint]) return;
-    [self dispatchMouse:type point:[self convertPoint:windowPoint fromView:self.window] wheel:0];
+- (void)tell:(AoeActKind)kind at:(CGPoint)pt count:(NSInteger)count {
+    AoeBridgeAct(kind, [self fraction:pt], (int)count, AoeVirtualModifiers ? AoeShift : 0);
 }
 
-- (void)clickAt:(CGPoint)pt secondary:(BOOL)secondary count:(NSInteger)count {
-    AoeFlushPendingUp();
-    self.activeClickCount = count;
-    [self touchMouse:5 at:pt];
-    [self touchMouse:secondary ? 3 : 1 at:pt];
-    dispatch_block_t up = ^{
-        self.activeClickCount = count;
-        [self touchMouse:secondary ? 4 : 2 at:pt];
-    };
-    AoePendingUp = up;
-    AoeAfter(AoeClickHold, ^{ if (AoePendingUp == up) AoeFlushPendingUp(); });
+// The game draws a building that is being placed where the pointer is.
+- (void)placeAt:(CGPoint)pt {
+    if (self.window) AoeUIKitSetPointerPosition([self.window convertPoint:pt toCoordinateSpace:self.window.screen.coordinateSpace]);
 }
 
-// A tap on the map: left click, twice in the same place for all units of that kind.
+static BOOL AoePlacing(void) {
+    if (!AoeInMatch() || AoeInMenu()) return NO;
+    AoeGameMode m = AoeCurrentMode();
+    return m == AoeModePlace || m == AoeModePlaceLine;
+}
+
+// A tap on the map; twice in the same place for all units of that kind.
 - (void)tapAt:(CGPoint)pt {
     NSTimeInterval now = CACurrentMediaTime();
     BOOL again = T.clickCount == 1 && now - T.clickAt <= AoeDoubleTapWindow &&
@@ -204,65 +199,79 @@ static void AoeAfter(NSTimeInterval s, dispatch_block_t block) {
     T.clickCount = again ? 2 : 1;
     T.clickAt = now;
     T.clickPoint = pt;
-    AoeBridgeTap([self fraction:pt]);
-    [self clickAt:pt secondary:NO count:T.clickCount];
+    if (T.direct) [self tell:AoeActTap at:pt count:T.clickCount];
+    else [self clickAt:pt secondary:NO count:T.clickCount];
     AoeRipple(self.window, pt, AoeFeedbackSelect);
 }
 
 - (void)orderAt:(CGPoint)pt {
     T.clickCount = 0;
-    [self clickAt:pt secondary:YES count:1];
+    if (T.direct) [self tell:AoeActOrder at:pt count:1];
+    else [self clickAt:pt secondary:YES count:1];
     AoeRipple(self.window, pt, AoeFeedbackOrder);
-}
-
-// Tooltips must not stay open under a finger that is gone.
-- (void)parkPointer {
-    NSUInteger gen = T.generation;
-    __weak AoeGameViewHost *ws = self;
-    AoeAfter(0.25, ^{
-        AoeGameViewHost *s = ws;
-        if (!s.window || T.generation != gen || T.state != AoeTouchIdle || AoeHardwarePointerActive || !AoeInMatch()) return;
-        CGRect b = s.bounds;
-        [s dispatchMouse:5 point:CGPointMake(CGRectGetMidX(b), CGRectGetHeight(b) * 0.45) wheel:0];
-    });
 }
 
 // --- One contact ---
 
 - (void)beginContact:(UITouch *)touch {
     CGPoint pt = [touch locationInView:self.window];
-    AoeFlushPendingUp();
-    [self flushDecision];
-    [self stopScrolling];
     AoePrimary = touch;
     T.generation++;
     T.start = T.last = pt;
     T.startedAt = CACurrentMediaTime();
     T.pencil = touch.type == UITouchTypePencil;
     T.moved = T.peek = NO;
-    self.activeClickCount = 1;
+    T.direct = AoeBridgeDirect();
     [AoeTouchHUD.shared hidePalette];
+    if (!T.direct) [self fallbackBegin];
+    else if (!AoePlacing()) AoeUIKitParkPointer();
 
-    if (!AoeInMatch() || AoeInMenu()) { [self beginMenu:touch]; return; }
-    if ([self pointInHUD:pt]) { [self beginPanel]; return; }
+    if (!AoeInMatch() || AoeInMenu()) {
+        if (T.direct) [self beginInterface:AoeZoneMenu];
+        else [self beginMenu:touch];
+        return;
+    }
+    if ([self pointInHUD:pt]) {
+        if (T.direct) [self beginInterface:[self pointInMinimap:pt] ? AoeZoneMinimap : AoeZonePanel];
+        else [self beginPanel];
+        return;
+    }
 
     double glide = AoeBridgeActive() ? AoeBridgeState().glide : [self fallbackGlide];
     if (glide > AoeGlideCatch && !T.pencil) { [self holdMap]; return; }     // stops the map, no tap
     if (glide > 0) [self letMapRest];
 
+    if (T.direct && AoePlacing()) [self placeAt:pt];
     if (AoeCurrentMode() == AoeModePlace || (T.pencil && AoeCurrentMode() == AoeModeTarget)) {
         T.state = AoeTouchGhost;
-        [self touchMouse:5 at:pt];
         return;
     }
     T.state = AoeTouchPending;
-    if (!AoeBridgeActive()) [self fallbackHover:pt];
+    if (!T.direct) [self fallbackHover:pt];
     if (AoeCurrentMode() != AoeModeNormal) return;
     [self after:AoeHoldDelay ifStill:AoeTouchPending run:^(AoeGameViewHost *s) {
         T.state = AoeTouchHeld;
         AoeRipple(s.window, T.last, AoeFeedbackAim);
         AoeHaptic(s, [s convertPoint:T.last fromView:s.window], UIImpactFeedbackStyleMedium);
     }];
+}
+
+// Panels and menus: the game's own interface decides, the finger is passed on (GameBridgeMenus.h).
+- (void)beginInterface:(AoeZone)zone {
+    T.state = AoeTouchInterface;
+    T.zone = zone;
+    [self tell:AoeActTouch at:T.start count:zone];
+    if (zone != AoeZonePanel) return;
+    NSUInteger gen = T.generation;
+    AoeAfter(AoePeekDelay, ^{ if (T.generation == gen && T.state == AoeTouchInterface) T.peek = YES; });
+}
+
+- (void)endInterface:(CGPoint)pt cancelled:(BOOL)cancelled {
+    // Resting on a button reads its tooltip; sliding off it cancels, like everywhere on iPad.
+    if (T.zone == AoeZonePanel && (T.peek || ![self pointInHUD:pt])) cancelled = YES;
+    [self tell:cancelled ? AoeActLetGo : AoeActRelease at:pt count:0];
+    if (T.zone == AoeZoneMenu && !cancelled && !T.moved)
+        AoeAfter(0.15, ^{ [NSNotificationCenter.defaultCenter postNotificationName:AoeMenuTapped object:nil]; });
 }
 
 - (void)after:(NSTimeInterval)delay ifStill:(AoeTouchState)state run:(void (^)(AoeGameViewHost *))block {
@@ -277,10 +286,14 @@ static void AoeAfter(NSTimeInterval s, dispatch_block_t block) {
 - (void)beginBox {
     T.state = AoeTouchBox;
     T.clickCount = 0;
-    self.activeClickCount = 1;
-    [self touchMouse:5 at:T.start];
-    [self touchMouse:1 at:T.start];
-    [self touchMouse:6 at:T.last];
+    if (!T.direct) { [self fallbackBeginBox]; return; }
+    [self tell:AoeCurrentMode() == AoeModePlaceLine ? AoeActPress : AoeActBox at:T.start count:0];
+    [self dragTo:T.last];
+}
+
+- (void)dragTo:(CGPoint)pt {
+    if (AoePlacing()) [self placeAt:pt];
+    [self tell:AoeActDrag at:pt count:0];
 }
 
 - (void)moveContact:(UITouch *)touch {
@@ -289,6 +302,7 @@ static void AoeAfter(NSTimeInterval s, dispatch_block_t block) {
     T.last = pt;
     CGFloat dist = hypot(pt.x - T.start.x, pt.y - T.start.y);
     BOOL slid = dist >= (T.pencil ? AoePencilSlop : AoeFingerSlop);
+    if (!T.direct && [self fallbackMoveTo:pt by:dy slid:slid]) return;
     switch (T.state) {
         case AoeTouchPending: {
             if (!slid || T.moved) return;
@@ -304,20 +318,12 @@ static void AoeAfter(NSTimeInterval s, dispatch_block_t block) {
             return;
         }
         case AoeTouchHeld: if (slid) [self beginBox]; return;
-        case AoeTouchBox:
-        case AoeTouchPress: [self touchMouse:6 at:pt]; return;
-        case AoeTouchGhost: [self touchMouse:5 at:pt]; return;
-        case AoeTouchPanel:
+        case AoeTouchBox: [self dragTo:pt]; return;
+        case AoeTouchGhost: if (AoePlacing()) [self placeAt:pt]; return;
+        case AoeTouchInterface:
             if (slid) T.moved = YES;
-            [self touchMouse:5 at:pt];
+            if (T.moved || T.zone != AoeZoneMenu) [self tell:AoeActSlide at:pt count:0];
             return;
-        case AoeTouchMenu:
-            if (!slid || T.moved) return;
-            T.moved = YES;
-            if (fabs(pt.y - T.start.y) > fabs(pt.x - T.start.x) * 1.2) [self beginScrolling];
-            else [self beginPress];
-            return;
-        case AoeTouchScroll: [self scrollBy:dy]; return;
         default: return;
     }
 }
@@ -327,107 +333,15 @@ static void AoeAfter(NSTimeInterval s, dispatch_block_t block) {
     AoeTouchState was = T.state;
     T.state = AoeTouchIdle;
     AoePrimary = nil;
+    if (!T.direct && [self fallbackEnd:was at:pt touch:touch cancelled:cancelled]) return;
     switch (was) {
-        case AoeTouchPending:
-            if (cancelled) return;
-            if (AoeBridgeActive() || AoeCurrentMode() != AoeModeNormal) [self tapAt:T.start];
-            else [self fallbackTapAt:T.start];
-            return;
+        case AoeTouchPending: if (!cancelled) [self tapAt:T.start]; return;
         case AoeTouchHeld: if (!cancelled) [self orderAt:T.start]; return;
-        case AoeTouchBox:
-            [self touchMouse:6 at:pt];
-            [self touchMouse:2 at:pt];
-            [self fallbackSelected:YES];
-            return;
-        case AoeTouchPress:
-            [self touchMouse:6 at:pt];
-            [self touchMouse:2 at:pt];
-            [self parkPointer];
-            return;
-        case AoeTouchGhost:
-            if (cancelled || [self pointInHUD:pt]) return;
-            [self clickAt:pt secondary:NO count:1];
-            return;
-        case AoeTouchPanel:
-            // Resting on a button reads its tooltip; sliding off it cancels, like everywhere on iPad.
-            if (!cancelled && !T.peek && [self pointInHUD:pt]) {
-                [self clickAt:pt secondary:NO count:1];
-                [self fallbackPanelTapped:pt];
-            }
-            [self parkPointer];
-            return;
-        case AoeTouchMenu:
-            if (cancelled) return;
-            [self clickAt:T.start secondary:NO count:MIN(MAX((NSInteger)touch.tapCount, 1), 2)];
-            AoeAfter(0.15, ^{ [NSNotificationCenter.defaultCenter postNotificationName:AoeMenuTapped object:nil]; });
-            return;
-        case AoeTouchScroll:
-            if (!cancelled) [self throwScroll];
-            return;
+        case AoeTouchBox: [self tell:cancelled ? AoeActAbort : AoeActLift at:pt count:0]; return;
+        case AoeTouchGhost: if (!cancelled && ![self pointInHUD:pt]) [self tell:AoeActTap at:pt count:1]; return;
+        case AoeTouchInterface: [self endInterface:pt cancelled:cancelled]; return;
         default: return;
     }
-}
-
-// --- The game's panels and menus ---
-
-- (void)beginPanel {
-    if ([self pointInMinimap:T.start]) { [self beginPress]; return; }
-    T.state = AoeTouchPanel;
-    [self touchMouse:5 at:T.start];
-    NSUInteger gen = T.generation;
-    AoeAfter(AoePeekDelay, ^{ if (T.generation == gen && T.state == AoeTouchPanel) T.peek = YES; });
-}
-
-- (void)beginMenu:(UITouch *)touch {
-    T.state = AoeTouchMenu;
-    self.activeClickCount = MIN(MAX((NSInteger)touch.tapCount, 1), 2);
-    [self touchMouse:5 at:T.start];
-    [self after:AoeMenuHoldDelay ifStill:AoeTouchMenu run:^(AoeGameViewHost *s) { [s beginPress]; }];
-}
-
-- (void)beginPress {
-    T.state = AoeTouchPress;
-    [self touchMouse:5 at:T.start];
-    [self touchMouse:1 at:T.start];
-    if (!CGPointEqualToPoint(T.start, T.last)) [self touchMouse:6 at:T.last];
-}
-
-- (void)beginScrolling {
-    T.state = AoeTouchScroll;
-    T.scrolled = 0;
-    T.scrollSpeed = 0;
-    AoeFingerTrail.count = 0;
-    [self scrollBy:T.last.y - T.start.y];
-}
-
-- (void)scrollBy:(CGFloat)dy {
-    if (T.state == AoeTouchScroll) AoeTrailAdd(&AoeFingerTrail, (AoeVec){ T.last.x, T.last.y }, CACurrentMediaTime());
-    T.scrolled += dy / AoeScrollNotch;
-    CGPoint at = [self convertPoint:T.start fromView:self.window];
-    while (fabs(T.scrolled) >= 1) {
-        CGFloat step = T.scrolled > 0 ? 1 : -1;
-        [self dispatchMouse:22 point:at wheel:step];
-        T.scrolled -= step;
-    }
-}
-
-- (void)throwScroll {
-    T.scrollSpeed = AoeTrailVelocity(&AoeFingerTrail, CACurrentMediaTime()).y;
-    if (fabs(T.scrollSpeed) < 150) return;
-    AoeScrollLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(scrollTick:)];
-    [AoeScrollLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-}
-
-- (void)scrollTick:(CADisplayLink *)link {
-    NSTimeInterval dt = MIN(MAX(link.targetTimestamp - link.timestamp, 0.001), 0.05);
-    [self scrollBy:T.scrollSpeed * dt];
-    T.scrollSpeed *= exp(-dt / 0.325);
-    if (fabs(T.scrollSpeed) < 40) [self stopScrolling];
-}
-
-- (void)stopScrolling {
-    [AoeScrollLink invalidate];
-    AoeScrollLink = nil;
 }
 
 // --- Fingers on the map ---
@@ -524,10 +438,6 @@ static void AoeAfter(NSTimeInterval s, dispatch_block_t block) {
     }
 }
 
-- (void)turnBuilding {
-    [self dispatchMouse:22 point:[self convertPoint:T.last fromView:self.window] wheel:1];
-}
-
 // Stops momentum without taking hold.
 - (void)letMapRest {
     AoeCamera.held = false;
@@ -555,8 +465,8 @@ static void AoeAfter(NSTimeInterval s, dispatch_block_t block) {
     switch (T.state) {
         case AoeTouchIdle:
             if (AoeContacts.count >= 2 && AoeInMatch() && !AoeInMenu() && ![self pointInHUD:[AoeContacts.firstObject locationInView:self.window]]) {
-                AoeFlushPendingUp();
-                [self flushDecision];
+                T.direct = AoeBridgeDirect();
+                if (!T.direct) [self fallbackBegin];
                 T.moved = NO;
                 [self holdMap];
             } else [self beginContact:AoeContacts.firstObject];
@@ -597,10 +507,9 @@ static void AoeAfter(NSTimeInterval s, dispatch_block_t block) {
 
 // A hardware pointer, the Pencil or leaving the app ends whatever the fingers were doing.
 - (void)abortDirectTouch {
-    AoeFlushPendingUp();
-    [self flushDecision];
-    [self stopScrolling];
-    if (T.state == AoeTouchPress || T.state == AoeTouchBox) [self touchMouse:2 at:T.last];
+    if (!T.direct) [self fallbackAbort];
+    else if (T.state == AoeTouchBox) [self tell:AoeActAbort at:T.last count:0];
+    else if (T.state == AoeTouchInterface) [self tell:AoeActLetGo at:T.last count:0];
     if (T.state == AoeTouchMap) [self letMapRest];
     T.generation++;
     T.state = AoeTouchIdle;
@@ -609,16 +518,52 @@ static void AoeAfter(NSTimeInterval s, dispatch_block_t block) {
     [AoeContacts removeAllObjects];
 }
 
-// A dialog opened or the match ended under the fingers.
+// Something the touch controls depend on has changed in the game.
 - (void)gameStateChanged {
     [self refreshSideStripVisibility];
-    if (AoeInMatch() && !AoeInMenu()) return;
-    if (T.state == AoeTouchPending || T.state == AoeTouchHeld || T.state == AoeTouchGhost || T.state == AoeTouchMap) {
-        if (T.state == AoeTouchMap) [self letMapRest];
-        T.generation++;
-        T.state = AoeContacts.count ? AoeTouchDone : AoeTouchIdle;
-        AoePrimary = nil;
+    static BOOL placed;
+    BOOL placing = AoePlacing();
+    if (placing != placed && !AoeHardwarePointerActive && AoeBridgeDirect()) {
+        // A new building waits in the middle of the map until a finger or the Pencil takes it.
+        CGRect b = self.bounds;
+        if (!placing) AoeUIKitParkPointer();
+        else if (!AoeContacts.count && !AoePencilOver)
+            [self placeAt:[self convertPoint:CGPointMake(CGRectGetMidX(b), CGRectGetHeight(b) * 0.43) toView:self.window]];
     }
+    placed = placing;
+    if (AoeInMatch() && !AoeInMenu()) return;
+    // A dialog opened or the match ended under the fingers.
+    if (T.state == AoeTouchBox && T.direct) [self tell:AoeActAbort at:T.last count:0];
+    else if (T.state == AoeTouchMap) [self letMapRest];
+    else if (T.state != AoeTouchPending && T.state != AoeTouchHeld && T.state != AoeTouchGhost) return;
+    T.generation++;
+    T.state = AoeContacts.count ? AoeTouchDone : AoeTouchIdle;
+    AoePrimary = nil;
+}
+
+// --- Pencil above the glass ---
+
+// The game lights up what is under the tip, and a building being placed follows it.
+- (void)handlePencilHover:(UIHoverGestureRecognizer *)g {
+    static BOOL overInterface;
+    BOOL over = g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged;
+    if (over && !AoeHoverIsPencil(g)) return;
+    if (!over && !AoePencilOver) return;
+    AoePencilOver = over;
+    // Held over the glass by the hand that is not touching, it must not disturb the fingers.
+    if (AoeFingersBusy() || self.activeTouch || !self.window) return;
+    CGPoint pt = [g locationInView:self.window];
+    if (!AoeBridgeDirect()) {
+        if (over) [self dispatchMouse:5 point:[g locationInView:self] wheel:0];
+        return;
+    }
+    if (AoeHardwarePointerActive) AoeSetHardwareInputMode(NO);
+    BOOL map = over && AoeInMatch() && !AoeInMenu() && ![self pointInHUD:pt];
+    if (map) [self placeAt:pt];
+    else if (!AoePlacing()) AoeUIKitParkPointer();
+    if (over && !map) [self tell:AoeActHover at:pt count:0];
+    else if (overInterface) [self tell:AoeActUnhover at:pt count:0];
+    overInterface = over && !map;
 }
 
 @end

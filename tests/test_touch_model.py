@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for the touch camera and tap rules (compiles runtime/appkit/TouchModel.h)."""
+"""Unit tests for the touch camera, the tap rules and the game bridge (compiles the headers in runtime/appkit)."""
 import shutil
 import subprocess
 import tempfile
@@ -207,6 +207,15 @@ class TouchModelTest(unittest.TestCase):
             cam.write_text(CAMERA, encoding="utf-8")
             subprocess.run([CC, "-std=c11", "-Wall", "-Werror", "-Wno-unused-function", "-O1",
                             "-I", str(ROOT / "runtime/appkit"), str(src), str(cam), "-o", str(exe), "-lm"], check=True)
+            out = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(out.stdout.strip(), "OK")
+            self.assertEqual(out.returncode, 0)
+
+    def test_bridge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "b"
+            subprocess.run([CC, "-std=gnu11", "-Wall", "-Werror", "-Wno-unused-function", "-O1", "-I", str(ROOT / "runtime/appkit"),
+                            str(ROOT / "tests/touch_bridge_test.c"), "-o", str(exe), "-lm"], check=True)
             out = subprocess.run([str(exe)], capture_output=True, text=True)
             self.assertEqual(out.stdout.strip(), "OK")
             self.assertEqual(out.returncode, 0)

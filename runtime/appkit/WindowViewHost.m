@@ -3,8 +3,8 @@
 //   1. Hardware Mouse + Trackpad + Keyboard (GCMouse + UIKit indirect pointer + GCKeyboard)
 //      with ZERO artificial click delay and auto-hiding thumb rails.
 //   2. Direct Touch + Apple Pencil: gestures in InputGestures.m, thumb rails and feedback in
-//      TouchHUD.m, the direct line to the game in GameBridge.m, the way without it in
-//      TouchFallback.m.
+//      TouchHUD.m. They call the game itself (GameBridge.m); there is no pointer and no mouse
+//      event. TouchFallback.m imitates a mouse where that is not possible.
 #import <UIKit/UIKit.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <GameController/GameController.h>
@@ -22,6 +22,8 @@
 extern id AoeUIKitScreenObject(UIScreen *screen);
 extern void AoeUIKitSetPointerPosition(CGPoint point);
 extern CGPoint AoeUIKitPointerPosition(void);
+extern void AoeUIKitParkPointer(void);
+extern BOOL AoeHoverIsPencil(UIHoverGestureRecognizer *g);
 extern void AoeArmUserPaste(void);
 extern void AoeSetHardwareCursorVisible(BOOL visible);
 static BOOL AoeFingersBusy(void);
@@ -116,10 +118,23 @@ static NSUInteger AoeVirtualModifiers;      // held on the thumb rail, added to 
 - (void)directTouchesMoved:(NSSet<UITouch *> *)touches;
 - (void)directTouchesEnded:(NSSet<UITouch *> *)touches cancelled:(BOOL)cancelled;
 - (void)abortDirectTouch;
-- (void)turnBuilding;
+- (void)tapAt:(CGPoint)pt;
 @end
 
 @interface AoeGameViewHost (Fallback)
+- (void)touchMouse:(NSUInteger)type at:(CGPoint)windowPoint;
+- (void)clickAt:(CGPoint)pt secondary:(BOOL)secondary count:(NSInteger)count;
+- (void)fallbackBegin;
+- (void)fallbackBeginBox;
+- (BOOL)fallbackMoveTo:(CGPoint)pt by:(CGFloat)dy slid:(BOOL)slid;
+- (void)fallbackAbort;
+- (void)beginPanel;
+- (void)beginMenu:(UITouch *)touch;
+- (void)beginPress;
+- (void)beginScrolling;
+- (void)scrollBy:(CGFloat)dy;
+- (void)throwScroll;
+- (void)stopScrolling;
 - (double)fallbackGlide;
 - (BOOL)deferMouse:(NSUInteger)type at:(CGPoint)pt;
 - (void)fallbackHover:(CGPoint)pt;
@@ -137,9 +152,12 @@ static NSHashTable<AoeGameViewHost *> *AoeHosts;
 
 #include "TouchHUD.m"
 
+// A mouse or trackpad brings the cursor and takes the thumb rails away; the first touch turns that
+// around. The keyboard changes nothing: hotkeys go well with touch.
 static void AoeSetHardwareInputMode(BOOL hwActive) {
     if (AoeHardwarePointerActive == hwActive) return;
     AoeHardwarePointerActive = hwActive;
+    if (!hwActive) AoeUIKitParkPointer();
     AoeSetHardwareCursorVisible(hwActive);
     AoeBridgeSetTouch(!hwActive);
     for (AoeGameViewHost *h in AoeHosts.allObjects) [h refreshSideStripVisibility];
@@ -152,7 +170,6 @@ static void AoeConnectKeyboard(void) {
     if (!kb) return;
     kb.keyChangedHandler = ^(GCKeyboardInput *input, GCControllerButtonInput *btn, GCKeyCode code, BOOL pressed) {
         (void)btn;
-        if (pressed) dispatch_async(dispatch_get_main_queue(), ^{ AoeSetHardwareInputMode(YES); });
         NSUInteger flags = 0;
         if ([input buttonForKeyCode:225].isPressed || [input buttonForKeyCode:229].isPressed) flags |= 1UL << 17;
         if ([input buttonForKeyCode:224].isPressed || [input buttonForKeyCode:228].isPressed) flags |= 1UL << 18;
@@ -216,8 +233,8 @@ static void AoeInstallHardwareControllers(void) {
 }
 
 - (void)refreshSideStripVisibility {
-    // Rails appear only inside a match, and hide while a hardware mouse/keyboard is in use
-    // unless forced on in Settings.
+    // Rails appear only inside a match, and hide while a mouse or trackpad is in use unless forced
+    // on in Settings.
     if (self.window) [AoeTouchHUD.shared refreshInWindow:self.window];
 }
 
@@ -373,15 +390,9 @@ static NSSet<UITouch *> *AoeDirectTouches(NSSet<UITouch *> *touches) {
     BOOL ended = (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled);
     // Indirect mouse/trackpad hover feeds live mouseMoved: events at 120 Hz for tooltips & edge scroll.
     if (!ended && [host isKindOfClass:AoeGameViewHost.class]) {
-        // A hovering Pencil reports a height; a mouse never does. The Pencil previews the hover
-        // but must not switch the touch controls off.
-        static NSTimeInterval pencilAt;
-        NSTimeInterval now = CACurrentMediaTime();
-        if (@available(iOS 16.1, *)) if (g.zOffset > 0) pencilAt = now;
-        BOOL pencil = pencilAt > 0 && now - pencilAt < 0.15;
-        if (g.state == UIGestureRecognizerStateChanged && !pencil) AoeSetHardwareInputMode(YES);
-        // Held over the glass by the hand that is not touching, it must not disturb the fingers.
-        if (!pencil || !AoeFingersBusy()) [(AoeGameViewHost *)host dispatchMouse:5 point:pt wheel:0];
+        if (AoeHoverIsPencil(g)) return;        // InputGestures.m
+        if (g.state == UIGestureRecognizerStateChanged) AoeSetHardwareInputMode(YES);
+        [(AoeGameViewHost *)host dispatchMouse:5 point:pt wheel:0];
     }
     for (AoeTrackingRec *rec in self.records.copy) {
         CGRect rect = ((CGRect (*)(id, SEL))objc_msgSend)(rec.area, sel_registerName("rect"));
@@ -709,6 +720,7 @@ static UIView *AoeHostForView(id v) {
         self.deTracking.host = self.deHost;
         self.deTracking.records = [NSMutableArray array];
         UIHoverGestureRecognizer *hover = [[UIHoverGestureRecognizer alloc] initWithTarget:self.deTracking action:@selector(hover:)];
+        hover.allowedTouchTypes = @[@(UITouchTypeIndirectPointer)];
         hover.cancelsTouchesInView = NO;
         [self.deHost addGestureRecognizer:hover];
     }

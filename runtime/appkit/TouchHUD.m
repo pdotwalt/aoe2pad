@@ -1,6 +1,6 @@
 // Thumb rails, Pencil palette, gesture guide, touch feedback and touch options. Included by
 // WindowViewHost.m. One shared overlay per window; it exists only during a match and hides while
-// a hardware mouse or keyboard is in use.
+// a mouse or trackpad is in use.
 //
 // The left rail shows what the current selection can do and is gone when nothing is selected.
 
@@ -62,7 +62,23 @@ typedef NS_ENUM(NSInteger, AoeRailAction) {
     AoeRailGameMenu
 };
 
-// Default bindings of the game's four hotkey layouts (resources/_common/dat/hotkeys.json).
+// The game's own command behind a key; `all` is its hold variant.
+static AoeCommand AoeCommandFor(AoeRailAction a, BOOL all) {
+    switch (a) {
+        case AoeRailAttackMove: return AoeCmdAttackMove;
+        case AoeRailPatrol: return AoeCmdPatrol;
+        case AoeRailGarrison: return AoeCmdGarrison;
+        case AoeRailStop: return AoeCmdStop;
+        case AoeRailRotate: return AoeCmdTurn;
+        case AoeRailIdle: return all ? AoeCmdAllIdle : AoeCmdIdle;
+        case AoeRailTown: return all ? AoeCmdAllTowns : AoeCmdTown;
+        case AoeRailArmy: return all ? AoeCmdWholeArmy : AoeCmdArmy;
+        default: return (AoeCommand)((int)(all ? AoeCmdSetGroup : AoeCmdGroup) + (int)(a - AoeRailGroup1) + 1);
+    }
+}
+
+// Only without the bridge: default bindings of the game's four hotkey layouts
+// (resources/_common/dat/hotkeys.json).
 static AoeHotkey AoeHotkeyFor(AoeRailAction a, BOOL all) {
     NSInteger l = [NSUserDefaults.standardUserDefaults integerForKey:AoePrefHotkeys];
     if (l < 0 || l > 3) l = 0;
@@ -88,7 +104,7 @@ static AoeHotkey AoeHotkeyFor(AoeRailAction a, BOOL all) {
 // Leaves placement or targeting first, then clears the selection.
 static void AoeCancelOrDeselect(void) {
     AoeCommandArmedUntil = 0;
-    if (AoeBridgeActive()) { AoeBridgeCancel(); return; }
+    if (AoeBridgeDirect()) { AoeBridgeAct(AoeActCancel, (AoeVec){0, 0}, 0, 0); return; }
     // Escape with nothing selected would open the game menu.
     if (!AoeMaybeSelected && !AoeMenuOpen) return;
     AoeMaybeSelected = AoeMenuOpen = NO;
@@ -188,6 +204,7 @@ static const NSTimeInterval AoeKeyHold = 0.42;
 
 @interface AoeTouchHUD : NSObject
 @property(nonatomic, strong) AoeRail *commandRail, *selectRail, *palette;
+@property(nonatomic, strong) UILabel *hint;     // what the game waits for; a mouse sees it in the cursor
 @property(nonatomic, weak) UIWindow *window;
 @property(nonatomic, strong) AoeGuideView *guide;
 @end
@@ -269,8 +286,22 @@ static UIColor *AoeGold(CGFloat alpha) { return [UIColor colorWithRed:0.88 green
         [self.selectRail show:@[@(AoeRailIdle), @(AoeRailTown), @(AoeRailArmy), @(AoeRailGroup1), @(AoeRailGroup2),
                                 @(AoeRailGroup3), @(AoeRailMore)]];
     }
+    if (!self.hint) {
+        UILabel *l = [UILabel new];
+        l.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+        l.textColor = AoeInk();
+        l.textAlignment = NSTextAlignmentCenter;
+        l.backgroundColor = [UIColor colorWithRed:0.10 green:0.09 blue:0.08 alpha:0.78];
+        l.layer.cornerRadius = 17;
+        l.layer.borderWidth = 1;
+        l.layer.borderColor = AoeGold(0.45).CGColor;
+        l.clipsToBounds = YES;
+        l.hidden = YES;
+        self.hint = l;
+    }
     if (self.commandRail.superview != w) {
         self.window = w;
+        [w addSubview:self.hint];
         [w addSubview:self.commandRail];
         [w addSubview:self.selectRail];
     }
@@ -295,9 +326,21 @@ static UIColor *AoeGold(CGFloat alpha) { return [UIColor colorWithRed:0.88 green
     }
 }
 
+- (NSString *)hintText {
+    switch (AoeCurrentMode()) {
+        case AoeModePlace: return @"Drag it into place, lift to build";
+        case AoeModePlaceLine: return @"Draw the line";
+        case AoeModeTarget: return @"Tap the target";
+        default: return nil;
+    }
+}
+
 - (void)layout {
     UIWindow *w = self.window;
     if (!w) return;
+    CGSize text = [self.hint sizeThatFits:w.bounds.size];
+    self.hint.bounds = CGRectMake(0, 0, text.width + 36, 34);
+    self.hint.center = CGPointMake(CGRectGetMidX(w.bounds), w.bounds.size.height * 0.09);
     BOOL swap = [NSUserDefaults.standardUserDefaults boolForKey:AoePrefSwapRails];
     CGFloat inset = 10 + AoeKeySize / 2;
     CGFloat left = w.safeAreaInsets.left + inset;
@@ -322,6 +365,9 @@ static UIColor *AoeGold(CGFloat alpha) { return [UIColor colorWithRed:0.88 green
         [self hidePalette];
     }
     self.commandRail.hidden = self.selectRail.hidden = !show;
+    NSString *hint = show ? [self hintText] : nil;
+    self.hint.hidden = !hint;
+    if (hint) self.hint.text = hint;
     if (!show || !self.window) return;
     NSArray<NSNumber *> *actions = [self commandActions];
     if (!actions.count && AoeQueueLatched) {        // nothing left to queue for
@@ -337,6 +383,7 @@ static UIColor *AoeGold(CGFloat alpha) { return [UIColor colorWithRed:0.88 green
     [self layout];
     [self.window bringSubviewToFront:self.commandRail];
     [self.window bringSubviewToFront:self.selectRail];
+    [self.window bringSubviewToFront:self.hint];
     if (self.guide.superview) [self.window bringSubviewToFront:self.guide];
     [self refreshKeys];
     if (![NSUserDefaults.standardUserDefaults boolForKey:AoePrefGuideSeen]) [self showGuide];
@@ -365,9 +412,12 @@ static BOOL AoeHasHoldVariant(AoeRailAction a) { return a >= AoeRailIdle && a <=
 
 - (void)perform:(AoeRailButton *)b all:(BOOL)all {
     AoeCommandArmedUntil = 0;
+    if (b.action != AoeRailBack && AoeBridgeDirect()) {
+        AoeBridgeAct(AoeActCommand, (AoeVec){0, 0}, AoeCommandFor(b.action, all), 0);
+        return;
+    }
     switch (b.action) {
         case AoeRailBack: AoeCancelOrDeselect(); break;
-        case AoeRailRotate: [AoeHosts.allObjects.lastObject turnBuilding]; break;
         default:
             AoeTapHotkey(AoeHotkeyFor(b.action, all));
             if (b.action == AoeRailAttackMove || b.action == AoeRailPatrol || b.action == AoeRailGarrison) AoeArmCommand(8);
@@ -479,17 +529,19 @@ static BOOL AoeHasHoldVariant(AoeRailAction a) { return a >= AoeRailIdle && a <=
     UIMenu *drag = [UIMenu menuWithTitle:@"Dragging one finger" children:@[
         [self option:@"Moves the map" on:!selects set:^{ [d setBool:NO forKey:AoePrefDragSelects]; }],
         [self option:@"Draws a selection box" on:selects set:^{ [d setBool:YES forKey:AoePrefDragSelects]; }]]];
-    UIMenu *options = [UIMenu menuWithTitle:@"Touch options" image:[UIImage systemImageNamed:@"slider.horizontal.3"]
-                                 identifier:nil options:0 children:@[
-        drag,
+    NSMutableArray *choices = [NSMutableArray arrayWithObjects:drag,
         [self option:@"Swap sides" on:swap set:^{ [d setBool:!swap forKey:AoePrefSwapRails]; }],
-        [UIMenu menuWithTitle:@"Hotkey layout in game" children:layouts],
-        [self option:@"Direct control (after restart)" on:bridge set:^{ AoeBridgeSetEnabled(!bridge); }]]];
+        [self option:@"Direct control (after restart)" on:bridge set:^{ AoeBridgeSetEnabled(!bridge); }], nil];
+    // Without the bridge the keys press the game's hotkeys and have to know them.
+    if (!AoeBridgeActive()) [choices insertObject:[UIMenu menuWithTitle:@"Hotkey layout in game" children:layouts] atIndex:2];
+    UIMenu *options = [UIMenu menuWithTitle:@"Touch options" image:[UIImage systemImageNamed:@"slider.horizontal.3"]
+                                 identifier:nil options:0 children:choices];
     __weak AoeTouchHUD *ws = self;
     return [UIMenu menuWithTitle:@"" children:@[
         [self command:@"Gestures" symbol:@"hand.draw" run:^{ [ws showGuide]; }],
         options,
         [self command:@"Game menu" symbol:@"gearshape" run:^{
+            if (AoeBridgeDirect()) { AoeBridgeAct(AoeActGameMenu, (AoeVec){0, 0}, 0, 0); return; }
             AoeMenuOpen = YES;
             AoeTapHotkey(AoeHotkeyFor(AoeRailGameMenu, NO));
         }]]];

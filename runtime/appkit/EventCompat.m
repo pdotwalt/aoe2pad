@@ -10,19 +10,33 @@
 @interface AoePointerTracker : NSObject <UIGestureRecognizerDelegate>
 @property(nonatomic) CGPoint position;
 @property(nonatomic) BOOL owned;     // a touch map pan drives the pointer
+@property(nonatomic) BOOL parked;    // fingers are in use: there is no pointer
 @property(nonatomic, weak) UIWindow *window;
 @end
+
+// A hovering Pencil reports a height; a mouse never does. The height may be 0 for a moment.
+BOOL AoeHoverIsPencil(UIHoverGestureRecognizer *g) {
+    static NSTimeInterval seen;
+    NSTimeInterval now = CACurrentMediaTime();
+    if (@available(iOS 16.1, *)) if (g.zOffset > 0) seen = now;
+    return seen > 0 && now - seen < 0.15;
+}
+
+// Outside of every window, so the game lights up nothing and shows no tooltip.
+static const CGPoint AoeParkedPointer = { -1000, -1000 };
 
 @implementation AoePointerTracker
 - (void)track:(UIGestureRecognizer *)gesture {
     if (gesture.state == UIGestureRecognizerStateCancelled || gesture.state == UIGestureRecognizerStateFailed) return;
     // Ignore Apple Pencil hover-end (UIKit reports 0,0 when tip lifts out of range).
     if ([gesture isKindOfClass:UIHoverGestureRecognizer.class] && gesture.state == UIGestureRecognizerStateEnded) return;
+    if ([gesture isKindOfClass:UIHoverGestureRecognizer.class] && AoeHoverIsPencil((UIHoverGestureRecognizer *)gesture)) return;
     if (self.owned) return;
     CGPoint local = [gesture locationInView:self.window];
     CGPoint global = [self.window convertPoint:local toCoordinateSpace:self.window.screen.coordinateSpace];
     @synchronized(self) {
         self.position = global;
+        self.parked = NO;
     }
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)a shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)b {
@@ -46,8 +60,8 @@ void AoeInstallTouchPointer(void) {
     if (!window) return;
     AoePointer = [AoePointerTracker new];
     AoePointer.window = window;
-    AoePointer.position = [window convertPoint:CGPointMake(CGRectGetMidX(window.bounds), CGRectGetMidY(window.bounds))
-                             toCoordinateSpace:window.screen.coordinateSpace];
+    AoePointer.position = AoeParkedPointer;
+    AoePointer.parked = YES;
 
     UILongPressGestureRecognizer *touch = [[UILongPressGestureRecognizer alloc] initWithTarget:AoePointer action:@selector(track:)];
     // Fingers and Pencil set the pointer through their own mouse events; tracking them here as well
@@ -62,6 +76,7 @@ void AoeInstallTouchPointer(void) {
     [window addGestureRecognizer:touch];
 
     UIHoverGestureRecognizer *hover = [[UIHoverGestureRecognizer alloc] initWithTarget:AoePointer action:@selector(track:)];
+    hover.allowedTouchTypes = @[@(UITouchTypeIndirectPointer)];
     hover.cancelsTouchesInView = NO;
     hover.delegate = AoePointer;
     [window addGestureRecognizer:hover];
@@ -79,7 +94,18 @@ CGFloat AoeUIKitPointerScreenMaxY(void) {
 
 void AoeUIKitSetPointerPosition(CGPoint point) {
     if (!AoePointer) return;
-    @synchronized(AoePointer) { AoePointer.position = point; }
+    @synchronized(AoePointer) { AoePointer.position = point; AoePointer.parked = NO; }
+}
+
+void AoeUIKitParkPointer(void) {
+    if (!AoePointer) return;
+    @synchronized(AoePointer) { AoePointer.position = AoeParkedPointer; AoePointer.parked = YES; }
+}
+
+// The game moves the pointer itself, to keep it inside its window. Not while there is none.
+void AoeUIKitWarpPointer(CGPoint point) {
+    if (!AoePointer) return;
+    @synchronized(AoePointer) { if (!AoePointer.parked) AoePointer.position = point; }
 }
 
 void AoeUIKitSetPointerOwned(BOOL owned) { AoePointer.owned = owned; }
