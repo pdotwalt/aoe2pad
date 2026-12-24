@@ -119,10 +119,19 @@ int main(int argc, char **argv) {
         { "8 \"Villager Double-Click\" \"Clickers\" \"Right click to ban\"", NULL }, { "9 \"Nothing\"", NULL },
     };
     for (size_t i = 0; i < sizeof(say) / sizeof(*say); i++) {
-        t = AoeTouchText(say[i][0]);
+        t = AoeTouchText(say[i][0], false);
         if (say[i][1] ? !t || strcmp(t, say[i][1]) : t != NULL) { printf("%s -> %s\n", say[i][0], t ? t : "unchanged"); return 1; }
         free(t);
     }
+
+    // Hotkeys are for keyboards.
+    static const char tip[] = "3 \"Click\" 4 \"(Hotkey: %s)\" 5 \"Turn Help On (Hotkey: F1)\"";
+    t = AoeTouchText(tip, false);
+    assert(t && strcmp(t, "3 \"Tap\" 4 \" \" 5 \"Turn Help On (Hotkey: F1)\"") == 0);
+    free(t);
+    t = AoeTouchText(tip, true);
+    assert(t && strcmp(t, "3 \"Tap\" 4 \"(Hotkey: %s)\" 5 \"Turn Help On (Hotkey: F1)\"") == 0);
+    free(t);
 
     // Rules of a file are listed together, so that every file is changed once and completely.
     size_t files = 0;

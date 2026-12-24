@@ -6,13 +6,15 @@
 //   Menu     touching highlights, lifting presses; a slide moves the list under the finger, or
 //            the slider, scroll bar or picture if there is no list to move. The lists of the older
 //            screens are moved by GameBridgePages.h, and there a finger beside a slider takes it, too.
-//   Panel    touching highlights and shows the tooltip, lifting presses what is under the finger
+//   Panel    a button goes down with the finger and counts when it lifts; resting shows its tooltip
 //   Minimap  pressed as long as the finger is down
 //   Video    a tap skips it
 #include "GameBridgeCore.h"
 #include "GameBridgePages.h"
 
 static const double AoeMenuHold = 0.25;     // s; a resting finger presses, if nothing can scroll
+static const double AoeRestShows = 0.22;    // s; a finger that rests this long reads a tooltip
+static const double AoePanelRoll = 0.015;   // of the screen height; a finger rolls this far on a button of a panel
 static const double AoeTwice = 0.35;        // s between the taps of a double tap
 static const double AoeTwiceNear = 0.024;   // of the screen height; fingers land a little off
 static const double AoeAimNear[] = { 0.012, 0.022 };     // of the screen height; so far beside a button still hits it
@@ -26,6 +28,7 @@ typedef struct {
     AoeZone zone;
     bool held, lift;        // looked at after resting; press ends with the next frame
     bool down;              // the menus believe the finger presses, see AoeUiKey
+    bool quiet;             // no tooltips: the finger has not rested. Also read by the older screens' thread
     int modifiers;
     AoeVec start, at;       // px
     double began, w, h;
@@ -228,6 +231,11 @@ static inline AoeVec AoeUiAim(const AoeGame *g, AoeUi *ui, AoeVec p) {
     return p;
 }
 
+static inline AoeVec AoeUiSteady(const AoeUi *ui, AoeVec p) {
+    return ui->zone == AoeZonePanel && AoeUiDistance(p, ui->start) < AoePanelRoll * ui->h ? ui->start : p;
+}
+static inline void AoeUiQuiet(AoeUi *ui, bool quiet) { __atomic_store_n(&ui->quiet, quiet, __ATOMIC_RELEASE); }
+
 // The slider of an older screen beside the finger. Its knob is taken where it is, so that it does not jump.
 static inline bool AoeUiTakeSlider(const AoeGame *g, AoeUi *ui, AoeVec p, double now) {
     void *game = AoeBaseGame(g);
@@ -312,7 +320,9 @@ static inline void AoeUiAct(const AoeGame *g, AoeUi *ui, const AoeAct *a, double
                 return;
             }
             ui->state = AoeUiOpen;
-            if (ui->zone == AoeZoneMinimap) AoeUiPress(g, ui, p);
+            AoeUiQuiet(ui, true);           // a tap or the start of a drag would flash a tooltip
+            if (ui->zone == AoeZonePanel) AoeUiTell(g, ui, AoeUiMove, p, 0);        // a button takes one step at a time
+            if (ui->zone != AoeZoneMenu) AoeUiPress(g, ui, p);
             else if (!(ui->slider = AoeUiTakeSlider(g, ui, p, now))) ui->start = AoeUiAim(g, ui, p);
             return;
         }
@@ -326,13 +336,13 @@ static inline void AoeUiAct(const AoeGame *g, AoeUi *ui, const AoeAct *a, double
                 AoeTrailAdd(&ui->trail, p, now);
                 AoeRowsMove(ui->pages, ui->from - (AoeRowsAlong(ui, p) - ui->grip) * AoeRowsPer(ui));
             } else if (ui->state == AoeUiSteps) AoeUiStepTo(g, ui);
-            else if (ui->state != AoeUiFree) AoeUiTell(g, ui, AoeUiMove, p, 0);
+            else if (ui->state != AoeUiFree) AoeUiTell(g, ui, AoeUiMove, AoeUiSteady(ui, p), 0);
             return;
         case AoeActRelease: case AoeActLetGo:
             if (ui->state == AoeUiOpen && a->kind == AoeActRelease && AoeSkipVideo(g)) AoeUiEnd(ui);
             else if (ui->state == AoeUiOpen && a->kind == AoeActRelease) {
-                AoeVec tap = ui->zone == AoeZoneMenu ? ui->start : p;
-                bool twice = ui->zone == AoeZoneMenu && now - ui->tapTime < AoeTwice && AoeUiDistance(tap, ui->tapAt) < AoeTwiceNear * ui->h;
+                AoeVec tap = ui->start;
+                bool twice = now - ui->tapTime < AoeTwice && AoeUiDistance(tap, ui->tapAt) < AoeTwiceNear * ui->h;
                 if (twice) tap = ui->tapAt;
                 ui->tapAt = tap;
                 ui->tapTime = twice ? 0 : now;
@@ -343,7 +353,7 @@ static inline void AoeUiAct(const AoeGame *g, AoeUi *ui, const AoeAct *a, double
                 AoeUiTell(g, ui, AoeUiLeave, p, 0);
                 AoeUiEnd(ui);
             } else if (ui->state == AoeUiPressed) {
-                ui->at = p;
+                ui->at = AoeUiSteady(ui, p);
                 if (a->kind == AoeActRelease) { ui->lift = true; return; }
                 AoeUiTell(g, ui, AoeUiDrop, p, 0);
                 AoeUiEnd(ui);
@@ -362,7 +372,7 @@ static inline void AoeUiAct(const AoeGame *g, AoeUi *ui, const AoeAct *a, double
                 AoeUiEnd(ui);
             }
             return;
-        case AoeActHover: if (ui->state == AoeUiFree) AoeUiTell(g, ui, AoeUiMove, p, 0); return;
+        case AoeActHover: if (ui->state == AoeUiFree) { AoeUiQuiet(ui, false); AoeUiTell(g, ui, AoeUiMove, p, 0); } return;
         case AoeActUnhover: if (ui->state == AoeUiFree) AoeUiTell(g, ui, AoeUiLeave, p, 0); return;
         case AoeActGameMenu: {
             void *screen = AoeScreen(g);
@@ -396,6 +406,7 @@ static inline void AoeUiFrame(const AoeGame *g, AoeUi *ui, const AoeActs *fresh,
     memmove(ui->todo.a, ui->todo.a + done, (size_t)(ui->todo.n - done) * sizeof(AoeAct));
     ui->todo.n -= done;
 
+    if ((ui->state == AoeUiOpen || ui->state == AoeUiPressed) && ui->quiet && now - ui->began > AoeRestShows) AoeUiQuiet(ui, false);
     if (ui->state == AoeUiOpen && ui->zone == AoeZoneMenu && !ui->held && now - ui->began > AoeMenuHold) {
         bool fixed, ignored;
         AoePageList rows;

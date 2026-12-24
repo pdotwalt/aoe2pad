@@ -2,7 +2,7 @@
 // The game explains itself in clicks. On an iPad its English texts speak of taps instead; the files
 // stay as they are, changed copies are handed to the game (DataTreeIndex.h).
 //
-// Options about mouse buttons keep their names.
+// Options about mouse buttons keep their names, and hotkeys are told where a keyboard is.
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,6 +28,8 @@ static const AoeWording AoeSentences[] = {
       "by dragging the map up. Select your soldiers by holding a finger near them, then dragging a box around them." },
     { "by either moving your mouse to the screen's edge, using the arrow keys, or by holding RIGHT-click.", "by dragging the map to the left." },
 };
+
+static const AoeWording AoeNoHotkey = { "\"(Hotkey: %s)\"", "\" \"" };     // after the name in a tooltip
 
 // Longer ones first.
 static const AoeWording AoeWords[] = {
@@ -55,7 +57,7 @@ static bool AoeWordStarts(const char *text, const char *p) {
 static bool AoeWordEnds(const char *p) { return !AoeIsLetter(*p) && *p != '_' && !(*p == '-' && AoeIsLetter(p[1])); }
 
 // The text of a file with taps instead of clicks, to be freed; NULL when it says nothing of the kind.
-static char *AoeTouchText(const char *original) {
+static char *AoeTouchText(const char *original, bool keyboard) {
     size_t size = strlen(original) + 1024, changed = 0;     // only the sentences can grow, by less
     char *out = strstr(original, "lick") ? malloc(size) : NULL, *to = out;
     if (!out) return NULL;
@@ -64,6 +66,7 @@ static char *AoeTouchText(const char *original) {
         if (*p == 'C' || *p == 'c' || *p == 'b')
             for (size_t i = 0; !hit && i < sizeof(AoeSentences) / sizeof(*AoeSentences); i++)
                 if (strncmp(p, AoeSentences[i].find, strlen(AoeSentences[i].find)) == 0) hit = &AoeSentences[i];
+        if (*p == '"' && !keyboard && strncmp(p, AoeNoHotkey.find, strlen(AoeNoHotkey.find)) == 0) hit = &AoeNoHotkey;
         if (!hit && strchr("CcRrDd", *p) && AoeWordStarts(original, p))
             for (size_t i = 0; !hit && i < sizeof(AoeWords) / sizeof(*AoeWords); i++) {
                 size_t n = strlen(AoeWords[i].find);

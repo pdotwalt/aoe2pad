@@ -31,6 +31,7 @@ static AoePanelScale Panels;
 // Shared with the thread of the older screens, which has a lock for it:
 static AoePageLists Pages = { .lock = PTHREAD_MUTEX_INITIALIZER };
 static AoeRowDraw Rows;                             // only on that thread
+static atomic_bool Fingers;                         // the last input was a touch, not a mouse or a key
 static bool PagesOn;                                // its lists, sliders and fields report to us
 static double MenuFrameAt;
 static void (*MenuUpdate)(void *interface, float seconds);
@@ -208,7 +209,10 @@ uint64_t AoeBridgeFrame(void *view) {
 
 // The older screens, on their own thread
 static int AoeBridgePageAspect(void *page) { return AoePageAspectOf(&Game, page); }
-static float AoeBridgePageScale(void *page) { return (float)AoePageZoomOf(&Game, page); }
+static float AoeBridgePageScale(void *page) {       // once per frame and page
+    if (atomic_load(&Fingers)) AoeDropMark(&Game, page);
+    return (float)AoePageZoomOf(&Game, page);
+}
 static void AoeBridgeDrawList(void *list, uint32_t z) { AoeDrawList(&Game, &Pages, &Rows, list, z, CACurrentMediaTime()); }
 static void (*SliderDraw)(void *slider, uint32_t z);
 static void AoeBridgeDrawSlider(void *slider, uint32_t z) {
@@ -225,6 +229,18 @@ static void AoeBridgeTreeUpdate(void *page, uint64_t ms) {
     AoeMoveTree(&Game, &Pages, page, CACurrentMediaTime());
     TreeUpdate(page, ms);
 }
+// Every widget sends its tooltip anew each frame while something points at it.
+static bool AoeTooltipsNow(void) { return !(atomic_load(&Fingers) && __atomic_load_n(&Ui.quiet, __ATOMIC_ACQUIRE)); }
+#define AOE_TOOLTIP(name, at) void name(void *widget) { if (AoeTooltipsNow()) ((void (*)(void *))(void *)(Game.base + (at)))(widget); }
+static AOE_TOOLTIP(AoeBridgeTooltip, AoeFnTooltip)
+static AOE_TOOLTIP(AoeBridgeTooltipCommand, AoeFnTooltipCommand)
+static AOE_TOOLTIP(AoeBridgeTooltipTree, AoeFnTooltipTree)
+static AOE_TOOLTIP(AoeBridgeTooltipCampaign, AoeFnTooltipCampaign)
+static const unsigned AoeAtTooltip[] = {        // classes of widgets with the plain one
+    0x49cfb50, 0x49cfd60, 0x49cff38, 0x49d0168, 0x49d0338, 0x49d0530, 0x49d06d0, 0x49d09a0, 0x49d0ae8, 0x49d0ce8, 0x49d10a0, 0x49d1e08,
+    0x49d20d0, 0x49d2268, 0x49d23b0, 0x49d24f8, 0x49d2640, 0x49d2790, 0x49d28e0, 0x49d2a30, 0x49d2b88, 0x49d2cd8, 0x49d38c0, 0x49d3a58,
+    0x49d3c20, 0x4a12a90, 0x4a19688, 0x4a19b88, 0x4a19d20, 0x4a19f68, 0x4a2ae18, 0x4a2b238, 0x4a2b520, 0x4acbbc0,
+};
 #define AOE_CELL(name, at, kind) \
     void name(void *cell, void *list, const void *look, const float *where, uint32_t z, const float *clip, int selected) { \
         AoeDrawCell(&Rows, (AoeCellDraw)(void *)(Game.base + (at)), kind, cell, list, look, where, z, clip, selected); \
@@ -292,9 +308,14 @@ static void AoeAttachPages(uint8_t *b) {
     int more = AoeReplaceEntry(b, AoeAtSliderDraw, b + AoeFnSliderDraw, (void *)AoeBridgeDrawSlider) +
                AoeReplaceEntry(b, AoeAtFieldUpdate, b + AoeFnFieldUpdate, (void *)AoeBridgeFieldUpdate) +
                AoeReplaceEntry(b, AoeAtTreeUpdate, b + AoeFnTreeUpdate, (void *)AoeBridgeTreeUpdate);
+    enum { Tips = sizeof(AoeAtTooltip) / sizeof(*AoeAtTooltip) };
+    int tips = AoeReplaceEntry(b, AoeAtTooltipCommand, b + AoeFnTooltipCommand, (void *)AoeBridgeTooltipCommand) +
+               AoeReplaceEntry(b, AoeAtTooltipTree, b + AoeFnTooltipTree, (void *)AoeBridgeTooltipTree) +
+               AoeReplaceEntry(b, AoeAtTooltipCampaign, b + AoeFnTooltipCampaign, (void *)AoeBridgeTooltipCampaign);
+    for (int i = 0; i < Tips; i++) tips += AoeReplaceEntry(b, AoeAtTooltip[i], b + AoeFnTooltip, (void *)AoeBridgeTooltip);
     PagesOn = true;
     Ui.pages = &Pages;
-    AOE_LOG("touch bridge: %d of %d older screens, lists %s, %d of 3 others", screens, all, lists ? "on" : "off", more);
+    AOE_LOG("touch bridge: %d of %d older screens, lists %s, %d of 3 others, %d of %d tooltips", screens, all, lists ? "on" : "off", more, tips, Tips + 3);
 }
 
 void AoeBridgeAttach(const AoeGame *game) {
@@ -353,6 +374,10 @@ BOOL AoeBridgeDirect(void) {
     void *game = AoeBaseGame(&Game);                // the editor is there; it can play its map, too
     return game && AoeProgramMode(game) == 1;
 }
+BOOL AoeBridgeGroupRow(void) {
+    const char *height = getenv("AOE2PAD_PAGE_HEIGHT");
+    return AoeBridgeActive() && height && atoi(height) >= AoeGroupRowPage;
+}
 BOOL AoeBridgeEnabled(void) { return ![NSUserDefaults.standardUserDefaults boolForKey:AoePrefBridgeOff]; }
 void AoeBridgeSetEnabled(BOOL enabled) {
     [NSUserDefaults.standardUserDefaults setBool:!enabled forKey:AoePrefBridgeOff];
@@ -374,10 +399,13 @@ AoeGameState AoeBridgeState(void) {
 #define AOE_INPUT(change) do { os_unfair_lock_lock(&Lock); change; os_unfair_lock_unlock(&Lock); } while (0)
 void AoeBridgeSetTouch(BOOL touch) {
     AOE_INPUT(Input.touch = touch);
+    atomic_store(&Fingers, touch);
     if (!touch) __atomic_store_n(&Pages.edge, false, __ATOMIC_RELEASE);
 }
+void AoeBridgeKeyUsed(void) { atomic_store(&Fingers, false); }
 void AoeBridgeCamera(AoeCamInput input) { AOE_INPUT(Input.cam = input); }
 void AoeBridgeAct(AoeActKind kind, AoeVec at, int count, int modifiers) {
     AoeAct a = { kind, count, modifiers, at, CACurrentMediaTime() };
+    atomic_store(&Fingers, true);
     AOE_INPUT(AoeActAdd(AoeActIsForMap(kind) ? &Input.acts : &UiInput, a));
 }

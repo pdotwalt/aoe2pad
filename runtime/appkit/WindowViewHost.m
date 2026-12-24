@@ -179,6 +179,7 @@ static void AoeConnectKeyboard(void) {
         NSString *plain, *chars;
         if (!AoeMapHardwareKey(code, (flags & (1UL << 17)) != 0, &macKey, &plain, &chars)) return;
         if (pressed && (flags & (1UL << 20)) && [plain isEqualToString:@"v"]) AoeArmUserPaste();
+        if (pressed) AoeBridgeKeyUsed();
         AoePostKeyEvent(macKey, chars, plain, flags, pressed);
     };
 }

@@ -6,6 +6,8 @@
 // MenuLayouts.h moves the origin of such a page to its middle, GameBridgePages.h does the scaling.
 #include <stdbool.h>
 
+enum { AoeGroupRowPage = 2592 };        // height of a page from which on groups of units get their row
+
 typedef struct {
     const char *name;       // file in widgetui
     int reach;              // how far the content goes from the middle, 0 = the page keeps its size

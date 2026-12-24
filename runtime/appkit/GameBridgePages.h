@@ -48,6 +48,14 @@ static inline double AoePageZoomOf(const AoeGame *g, void *page) {
         if (AOE_AT(uint8_t *, page, 0) == g->base + AoeGameDialogs[i].methods + 0x10) return AoeDialogZoom(&AoeGameDialogs[i], 3840.0 * h / w);
     return 1;
 }
+// A screen marks the button the arrow keys start from with a white frame as soon as it opens, which says
+// nothing to a finger. Fields and lists keep their mark: it tells where letters go.
+static inline void AoeDropMark(const AoeGame *g, void *page) {
+    static const unsigned kinds[] = { 0x49cfe68, 0x49d0460, 0x49d08d0 };       // button, check box, drop-down
+    void *marked = AOE_AT(void *, page, 0xc8);
+    for (int i = 0; marked && i < 3; i++)
+        if (AOE_AT(uint8_t *, marked, 0) == g->base + kinds[i] + 0x10) { g->stopFocus(page); return; }
+}
 // 1: a 16:9 picture in the middle of the screen; 2: the whole screen, from the page's origin on.
 static inline int AoePageAspectOf(const AoeGame *g, void *page) { return AoePageZoomOf(g, page) > 1 ? 2 : 1; }
 

@@ -540,6 +540,22 @@ static void tree(void) {
     CHECK(!Pages.edge);
 }
 
+// The white frame around the button the arrow keys start from
+static void stopFocus(void *page) { AOE_AT(void *, page, 0xc8) = NULL; note("no mark"); }
+static void marks(void) {
+    static const unsigned kinds[] = { 0x49cfe68, 0x49d0460, 0x49d08d0, 0x49d3988 };        // the last one is a text field
+    uint8_t *page = block(0x800), *widget = block(0x800);
+    G.stopFocus = stopFocus;
+    AoeDropMark(&G, page);
+    for (int i = 0; i < 4; i++) {
+        Notes[0] = 0;
+        AOE_AT(void *, widget, 0) = Base + kinds[i] + 0x10;
+        AOE_AT(void *, page, 0xc8) = widget;
+        AoeDropMark(&G, page);
+        CHECK(!strcmp(Notes, i < 3 ? "no mark" : "") && (AOE_AT(void *, page, 0xc8) != NULL) == (i == 3));
+    }
+}
+
 int main(void) {
     PxW = 3200; PxH = 2400; Scale = 1;
     buildGame(calloc(1, 0x5b00000));
@@ -553,6 +569,7 @@ int main(void) {
     sliders();
     fields();
     tree();
+    marks();
     if (!Failed) puts("OK");
     return Failed != 0;
 }

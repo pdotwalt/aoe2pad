@@ -169,6 +169,7 @@ static void gPanelInput(void *p, const AoeWidgetInput *in) {
     (void)p;
     if (in->w != (float)PxW || in->h != (float)PxH) note("BAD PANEL SIZE");
     if (in->wheel) note("panel wheel %+d", in->wheel);
+    else if (Ui_.panelPressed && in->y < 0) note("panel dropped");
     else if (in->left != Ui_.panelPressed) note("panel %s %d,%d%s", in->left ? "down" : "up", pt(in->x), pt(in->y), in->shift ? " shift" : "");
     else if (in->x < 0 || in->y < 0) note("panel left alone");
     else note("panel at %d,%d", pt(in->x), pt(in->y));

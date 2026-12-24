@@ -332,14 +332,26 @@ static void menus(void) {
 static void panels(void) {
     fresh(NULL, 0);
     Ui_.panelTakes = 1; Ui_.menuTakes = 0;
-    touchAt(200, 900, AoeZonePanel); frames(1); ONLY("panel at 200,900");
-    act(AoeActSlide, 210, 905, 0, 0); frames(1); ONLY("panel at 200,900 | panel at 210,905");
-    act(AoeActRelease, 210, 905, 0, AoeShift); frames(3);
-    ONLY("panel at 200,900 | panel at 210,905 | panel down 210,905 shift | panel up 210,905 shift | panel left alone");
+    // A button goes down with the finger, which may roll a little, and counts when it lifts. No tooltip flashes.
+    touchAt(200, 900, AoeZonePanel); frames(1); ONLY("panel at 200,900 | panel down 200,900");
+    act(AoeActSlide, 207, 903, 0, 0); frames(1);
+    CHECK(Ui.quiet);
+    act(AoeActRelease, 207, 903, 0, AoeShift); frames(3);
+    ONLY("panel at 200,900 | panel down 200,900 | panel at 200,900 | panel up 200,900 shift | panel left alone");
+    CHECK(Ui.quiet);
+    // Slid off, it counts where it lifts
     fresh(NULL, 0);
-    touchAt(200, 900, AoeZonePanel); frames(40);
+    touchAt(200, 900, AoeZonePanel); act(AoeActSlide, 300, 900, 0, 0); act(AoeActRelease, 300, 900, 0, 0); frames(3);
+    ONLY("panel at 200,900 | panel down 200,900 | panel at 300,900 | panel up 300,900 | panel left alone");
+    // Resting reads the tooltip
+    fresh(NULL, 0);
+    touchAt(200, 900, AoeZonePanel); frames(10); CHECK(Ui.quiet); frames(30); CHECK(!Ui.quiet);
     act(AoeActLetGo, 200, 900, 0, 0); frames(2);
-    ONLY("panel at 200,900 | panel left alone");
+    ONLY("panel at 200,900 | panel down 200,900 | panel dropped");
+    CHECK(!Ui_.panelPressed);
+    act(AoeActTouch, 200, 900, AoeZonePanel, 0); act(AoeActRelease, 200, 900, 0, 0); frames(2); CHECK(Ui.quiet);
+    act(AoeActHover, 200, 900, 0, 0); frames(1); CHECK(!Ui.quiet);          // the Pencil above a button reads it at once
+    act(AoeActUnhover, 200, 900, 0, 0); frames(1);
     // Minimap: pressed as long as the finger is there
     fresh(NULL, 0);
     touchAt(1200, 900, AoeZoneMinimap); frames(1); ONLY("panel down 1200,900");
@@ -351,8 +363,8 @@ static void panels(void) {
     touchAt(1200, 900, AoeZoneMinimap); frames(2); act(AoeActLetGo, 1200, 900, 0, 0); frames(2);
     CHECK(!Ui_.panelPressed);
     touchAt(1200, 900, AoeZoneMinimap); frames(2); touchAt(200, 900, AoeZonePanel); frames(2);
-    CHECK(!Ui_.panelPressed);
     act(AoeActLetGo, 200, 900, 0, 0); frames(2);
+    CHECK(!Ui_.panelPressed);
     // Game menu key
     fresh(NULL, 0);
     act(AoeActGameMenu, 0, 0, 0, 0); frames(1); ONLY("game menu");

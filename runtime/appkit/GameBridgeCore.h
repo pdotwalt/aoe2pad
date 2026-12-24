@@ -26,6 +26,8 @@ enum {
     AoeAtMovie = 0x4a0fbc0, AoeAtOldMovie = 0x49fbfa8,      // method tables of the two video players
     AoeAtApplication = 0x56918d0,
     AoeAtTreeWidth = 0x59fa0a4,             // of the tech tree, in units of its page
+    AoeFnTooltip = 0x2a7bd8c, AoeFnTooltipCommand = 0x35480e4, AoeFnTooltipTree = 0x38069ac, AoeFnTooltipCampaign = 0x3544fe4,
+    AoeAtTooltipCommand = 0x4a12478, AoeAtTooltipTree = 0x4a2ac38, AoeAtTooltipCampaign = 0x4a122a0,
 };
 
 typedef struct { float x, y; } AoePointF;
@@ -96,6 +98,7 @@ _Static_assert(sizeof(AoeWidgetInput) == 0x48 && offsetof(AoeWidgetInput, w) == 
     F(void, setFirstRow, (void *list, int row), 0x2ab19cc) \
     F(void, drawList, (void *list, uint32_t z), 0x2ab41f4) \
     F(void *, findWidget, (void *page, const char *name), 0x2a8b4ac) \
+    F(void, stopFocus, (void *page), 0x2a8ebf0) \
     F(void *, pointer, (void), 0x23ef5e0) \
     F(void *, under, (void *pointer), 0x23f5c6c) \
     F(AoePointF, pointIn, (void *pointer, void *element), 0x23f0db4) \

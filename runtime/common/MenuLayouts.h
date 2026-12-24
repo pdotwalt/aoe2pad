@@ -286,7 +286,7 @@ static char *AoeOldScreenFor(const AoeGamePage *g, const char *original, int pag
 static char *AoeLayoutFor(const char *file, const char *original, int page) {
     char *text = NULL;
     size_t pages = sizeof(AOE_PAGES) - 1;
-    if (strcmp(file, AOE_PAGES "commandpanel.json") == 0) return page >= AoePageHeight * 6 / 5 ? AoeGroupRow(original) : NULL;
+    if (strcmp(file, AOE_PAGES "commandpanel.json") == 0) return page >= AoeGroupRowPage ? AoeGroupRow(original) : NULL;
     if (strncmp(file, AOE_PAGES, pages) == 0) {
         for (int i = 0; i < AoeGamePageCount; i++) {
             size_t n = strlen(AoeGamePages[i].name);

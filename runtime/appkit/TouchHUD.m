@@ -292,8 +292,6 @@ static UIColor *AoeGold(CGFloat alpha) { return [UIColor colorWithRed:0.88 green
             [self key:AoeRailGroup2 symbol:@"2.circle" title:@"Group"],
             [self key:AoeRailGroup3 symbol:@"3.circle" title:@"Group"],
             [self key:AoeRailMore symbol:@"ellipsis" title:@"More"]]];
-        [self.selectRail show:@[@(AoeRailIdle), @(AoeRailTown), @(AoeRailArmy), @(AoeRailGroup1), @(AoeRailGroup2),
-                                @(AoeRailGroup3), @(AoeRailMore)]];
     }
     if (!self.hint) {
         UILabel *l = [UILabel new];
@@ -336,8 +334,7 @@ static UIColor *AoeGold(CGFloat alpha) { return [UIColor colorWithRed:0.88 green
 }
 
 - (NSString *)hintText {
-    // While something is being placed, the game says so itself.
-    if (AoeBridgeActive() && AoeCurrentMode() != AoeModeTarget) return nil;
+    if (AoeBridgeActive()) return nil;      // the game says it itself
     switch (AoeCurrentMode()) {
         case AoeModePlace: return @"Drag it into place, lift to build";
         case AoeModePlaceLine: return @"Draw the line";
@@ -391,6 +388,9 @@ static UIColor *AoeGold(CGFloat alpha) { return [UIColor colorWithRed:0.88 green
         AoeQueueLatched = NO;
         AoeSyncQueueModifier();
     }
+    // The game's own row of groups needs no keys beside it.
+    [self.selectRail show:AoeBridgeGroupRow() ? @[@(AoeRailIdle), @(AoeRailTown), @(AoeRailArmy), @(AoeRailMore)] :
+        @[@(AoeRailIdle), @(AoeRailTown), @(AoeRailArmy), @(AoeRailGroup1), @(AoeRailGroup2), @(AoeRailGroup3), @(AoeRailMore)]];
     BOOL appears = self.commandRail.shown.count == 0;
     if ([self.commandRail show:actions] && actions.count && appears) {
         self.commandRail.alpha = 0;

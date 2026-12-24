@@ -19,7 +19,9 @@ BOOL AoeBridgeDirect(void);                 // active, and not in the scenario e
 void AoeBridgeSetEnabled(BOOL enabled);     // user option, takes effect at the next start
 BOOL AoeBridgeEnabled(void);
 AoeGameState AoeBridgeState(void);
+BOOL AoeBridgeGroupRow(void);               // the game shows the groups of units in a row for fingers
 void AoeBridgeSetTouch(BOOL touch);
+void AoeBridgeKeyUsed(void);                // a key of a real keyboard went down
 void AoeBridgeCamera(AoeCamInput input);
 void AoeBridgeAct(AoeActKind kind, AoeVec at, int count, int modifiers);
 

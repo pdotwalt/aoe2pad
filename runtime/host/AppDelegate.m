@@ -6,6 +6,7 @@
 //   - Starts native in-process Steam IPC responder (no Valve ipcserver binary needed!)
 //   - Dual-mode Steam setup UI: Standalone In-App Steam OR Stock MacBook Neo Relay
 //   - 8 GB M4 memory-pressure & clean-quit hygiene
+#import <GameController/GameController.h>
 #import <UIKit/UIKit.h>
 #import <os/proc.h>
 #include <dlfcn.h>
@@ -439,6 +440,7 @@ static void AoeUseDataFolder(NSString *root) {
     NSString *layouts = [caches stringByAppendingPathComponent:@"MenuLayouts"];
     if ([NSFileManager.defaultManager createDirectoryAtPath:layouts withIntermediateDirectories:YES attributes:nil error:nil]) {
         setenv("AOE2PAD_LAYOUT_DIR", layouts.fileSystemRepresentation, 1);
+        if (GCKeyboard.coalescedKeyboard) setenv("AOE2PAD_KEYBOARD", "1", 1);
         if (page) setenv("AOE2PAD_PAGE_HEIGHT", [NSString stringWithFormat:@"%d", page].UTF8String, 1);
     }
     setenv("AOE2PAD_DATA_INDEX_ROOT", root.fileSystemRepresentation, 1);

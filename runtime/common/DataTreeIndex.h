@@ -106,7 +106,10 @@ static char *AoeTreeLayout(const char *file, const char *text, int page) {
     static const char wpf[] = "resources/_common/wpfg/";
     return AoeLayoutFor(strncmp(file, wpf, sizeof(wpf) - 1) == 0 ? file + sizeof(wpf) - 1 : file, text, page);
 }
-static char *AoeTreeText(const char *file, const char *text, int page) { (void)file; (void)page; return AoeTouchText(text); }
+static char *AoeTreeText(const char *file, const char *text, int page) {
+    (void)file; (void)page;
+    return AoeTouchText(text, getenv("AOE2PAD_KEYBOARD") != NULL);
+}
 
 // Gives the game menus that fit this screen (MenuLayouts.h) and texts that speak of taps (TouchTexts.h).
 static void AoeTreeUseCopies(void) {
