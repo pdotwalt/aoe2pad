@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include "MenuLayouts.h"
 
 enum { AoeTreeUnknown = 0, AoeTreePresent = 1, AoeTreeAbsent = 2 };
 
@@ -69,6 +70,41 @@ static void AoeTreeInsert(const char *canonical) {
     e->hash = h;
     e->key = strdup(key);
     e->canonical = strdup(canonical);
+}
+
+// Gives the game the menu layouts for this screen (MenuLayouts.h) instead of its own.
+static void AoeTreeUseLayouts(void) {
+    const char *dir = getenv("AOE2PAD_LAYOUT_DIR"), *height = getenv("AOE2PAD_PAGE_HEIGHT"), *file;
+    int page = height ? atoi(height) : 0, changed = 0;
+    if (!dir || !page) return;
+    for (size_t n = 0; (file = AoeLayoutFile(n)); n++) {
+        char path[PATH_MAX];
+        snprintf(path, sizeof(path), "%s/resources/_common/wpfg/%s", AoeTreeRoot, file);
+        AoeTreeLower(path);
+        AoeTreeEntry *e = AoeTreeSlot(path, AoeTreeHash(path));
+        FILE *f = e->key && !e->ambiguous ? fopen(e->canonical, "rb") : NULL;
+        if (!f) continue;
+        size_t size = 1 << 20;          // the largest one has 200 KB
+        char *text = malloc(size);
+        size_t len = text ? fread(text, 1, size - 1, f) : 0;
+        fclose(f);
+        if (text) text[len] = 0;
+        char *layout = len && len < size - 1 && strlen(text) == len ? AoeLayoutFor(file, text, page) : NULL;
+        free(text);
+        if (!layout) continue;
+        int end = snprintf(path, sizeof(path), "%s/%s", dir, file);
+        for (int i = (int)strlen(dir) + 1; i < end && i < (int)sizeof(path); i++) if (path[i] == '/') path[i] = '-';
+        f = fopen(path, "wb");
+        bool ok = f && fputs(layout, f) >= 0;
+        if (f && fclose(f) != 0) ok = false;
+        free(layout);
+        char *use = ok ? strdup(path) : NULL;
+        if (!use) continue;
+        free(e->canonical);
+        e->canonical = use;
+        changed++;
+    }
+    fprintf(stderr, "[AoE2Pad] %d menu layouts for a page of 3840x%d\n", changed, page);
 }
 
 static void AoeTreeBuildIndex(void) {
@@ -133,6 +169,7 @@ static void AoeTreeBuildIndex(void) {
         count++;
     }
     fts_close(walk);
+    AoeTreeUseLayouts();
     fprintf(stderr, "[AoE2Pad] DataTreeIndex ready entries=%zu root=%s\n", count, AoeTreeRoot);
 }
 

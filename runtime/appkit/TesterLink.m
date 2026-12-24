@@ -229,7 +229,7 @@ void AoeTesterPlay(NSDictionary *command, void (^shot)(NSUInteger, NSTimeInterva
 static os_unfair_lock FrameLock = OS_UNFAIR_LOCK_INIT;
 static CVPixelBufferRef Frame;                  // the last one of the screen recording
 static NSTimeInterval FrameTime;
-static BOOL Recording;
+static BOOL Recording, WithoutRecording;
 
 static void AoeKeepFrame(CMSampleBufferRef sample) {
     CVPixelBufferRef b = CMSampleBufferIsValid(sample) ? CMSampleBufferGetImageBuffer(sample) : NULL;
@@ -336,7 +336,7 @@ static NSData *AoeEncode(CVPixelBufferRef buffer, BOOL upsideDown, CGRect crop, 
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(stop) name:UIApplicationDidEnterBackgroundNotification object:nil];
 
     RPScreenRecorder *recorder = RPScreenRecorder.sharedRecorder;
-    if (!recorder.available) { [self poll]; return; }
+    if (WithoutRecording || !recorder.available) { [self poll]; return; }
     recorder.microphoneEnabled = NO;
     recorder.cameraEnabled = NO;
     [recorder startCaptureWithHandler:^(CMSampleBufferRef sample, RPSampleBufferType type, NSError *error) {
@@ -438,8 +438,16 @@ static NSData *AoeEncode(CVPixelBufferRef buffer, BOOL upsideDown, CGRect crop, 
 void AoeTesterLinkStart(void) { [AoeTesterLink.shared start]; }
 void AoeTesterLinkStop(void) { [AoeTesterLink.shared stop]; }
 
+void AoeTesterLinkCheckLaunch(void) {
+    const char *on = getenv("AOE2PAD_TESTERS");
+    if (!on || strcmp(on, "1") != 0) return;
+    WithoutRecording = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ AoeTesterLinkStart(); });
+}
+
 BOOL AoeTesterLinkOpens(NSURL *url) {
     if (![url.scheme.lowercaseString isEqualToString:@"aoe2pad-testers"]) return NO;
+    WithoutRecording = NO;
     // The app may still be coming up.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ AoeTesterLinkStart(); });
     return YES;

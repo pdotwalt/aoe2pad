@@ -682,9 +682,10 @@ static void script(void) {
     tester(@[fingerPath(@[@[@0, @(UnitX), @(UnitY)], @[@0.06, @(UnitX), @(UnitY)]])]);
     check([seen() isEqualToString:@"select"], @"a tester's tap selects");
     fresh(NULL, 0);
-    AoeVec grabbed = tileAt(500, 400);
-    tester(@[fingerPath(@[@[@0, @500, @400], @[@0.4, @700, @440], @[@0.6, @700, @440]])]);
-    check(off(grabbed, 700, 440) < 6, @"a tester's drag moves the map with the finger");
+    AoeVec grabbed = tileAt(512, 402);      // the map is held once the finger is clearly sliding
+    tester(@[fingerPath(@[@[@0, @500, @400], @[@0.1, @512, @402], @[@0.2, @512, @402], @[@0.6, @700, @440], @[@0.8, @700, @440]])]);
+    NSString *drag = [NSString stringWithFormat:@"a tester's drag moves the map with the finger (off by %.1f pt)", off(grabbed, 700, 440)];
+    check(off(grabbed, 700, 440) < 6, drag);
     fresh(NULL, 0);
     double was = AOE_AT(float, Game_, 0xaa8);
     tester(@[fingerPath(@[@[@0, @600, @400], @[@0.5, @500, @400], @[@0.6, @500, @400]]), fingerPath(@[@[@0, @760, @400], @[@0.5, @860, @400], @[@0.6, @860, @400]])]);
