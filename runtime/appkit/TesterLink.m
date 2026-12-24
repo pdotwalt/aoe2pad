@@ -416,16 +416,18 @@ static NSData *AoeEncode(CVPixelBufferRef buffer, BOOL upsideDown, CGRect crop, 
 
 - (void)showLabel {
     CGRect all = UIScreen.mainScreen.bounds;
-    UIWindow *w = [[UIWindow alloc] initWithFrame:CGRectMake(12, all.size.height * 0.055, 96, 26)];
+    // At the left edge, where neither the main menu nor a match has anything.
+    CGRect place = CGRectMake(4, all.size.height * 0.24, 66, 18);
+    UIWindow *w = [[UIWindow alloc] initWithFrame:place];
     UIViewController *vc = [UIViewController new];
     UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
     [b setTitle:@"● Testers" forState:UIControlStateNormal];
-    b.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+    b.titleLabel.font = [UIFont systemFontOfSize:10 weight:UIFontWeightSemibold];
     b.backgroundColor = [UIColor colorWithRed:0.65 green:0.1 blue:0.08 alpha:0.85];
-    b.layer.cornerRadius = 13;
+    b.layer.cornerRadius = 9;
     b.accessibilityLabel = @"Stop the testers";
     [b addTarget:self action:@selector(stop) forControlEvents:UIControlEventTouchUpInside];
-    b.frame = CGRectMake(0, 0, 96, 26);
+    b.frame = CGRectMake(0, 0, place.size.width, place.size.height);
     b.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     vc.view = b;
     w.rootViewController = vc;
