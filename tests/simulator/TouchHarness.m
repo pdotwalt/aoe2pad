@@ -225,6 +225,19 @@ static BOOL cursorShown(void) {
     return shown;
 }
 
+// The box over the game: the only shape on the window that is filled.
+static BOOL boxShown(double x, double y, double w, double h) {
+    __block BOOL is = NO;
+    onMain(^{
+        for (CALayer *l in Win.layer.sublayers) {
+            if (![l isKindOfClass:CAShapeLayer.class] || !((CAShapeLayer *)l).fillColor) continue;
+            CGRect r = CGPathGetBoundingBox(((CAShapeLayer *)l).path);
+            is = fabs(r.origin.x - x) + fabs(r.origin.y - y) + fabs(r.size.width - w) + fabs(r.size.height - h) < 1;
+        }
+    });
+    return is;
+}
+
 static void shot(NSString *name) {
     rest(0.35);
     onMain(^{
@@ -436,7 +449,14 @@ static void script(void) {
     f = finger(500, 300);
     rest(0.36);
     slide(f, 760, 460, 12);
+    check(boxShown(500, 300, 260, 160), @"the box is drawn over the game up to the finger");
+    shot(@"5-box");
+    slide(f, 400, 200, 4);
+    check(boxShown(400, 200, 100, 100), @"the box turns over with the finger");
+    slide(f, 760, 460, 8);
     lift(f);
+    rest(0.25);
+    check(!boxShown(500, 300, 260, 160), @"lifted, the box over the game is gone");
     check([seen() isEqualToString:@"box from 500,300 | box 500,300 to 760,460"], @"hold and drag draws the box from the first point");
 
     // Placing
@@ -448,12 +468,13 @@ static void script(void) {
     rest(0.4);
     slide(f, 620, 380, 10);
     check(!seen().length && pointerAt(620, 380) && !cursorShown(), @"placing: the building follows the finger");
+    check(pointed(), @"placing: the game takes the finger for a pointer inside its window");
     shot(@"5-placing");
     lift(f);
     check([seen() isEqualToString:@"set down 620,380 | built 620,380"], @"placing: lift sets it down");
     onMain(^{ AOE_AT(int32_t, Game_, 0xa88) = 0; });
     rest(0.15);
-    check(noPointer(), @"placing: afterwards the pointer is gone again");
+    check(noPointer() && !pointed(), @"placing: afterwards the pointer is gone again");
     fresh(Villager, 7);
     f = finger(500, 400);
     g = finger(640, 420);

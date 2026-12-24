@@ -285,9 +285,42 @@ static BOOL AoePlacing(void) {
     });
 }
 
+// The game's own box is a hairline that a finger hides. This one lies over it, right under the finger.
+static CAShapeLayer *AoeBox;
+- (void)showBox:(CGPoint)pt {
+    if (!AoeBox) return;
+    CGRect r = CGRectStandardize(CGRectMake(T.start.x, T.start.y, pt.x - T.start.x, pt.y - T.start.y));
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    AoeBox.path = [UIBezierPath bezierPathWithRoundedRect:r cornerRadius:MIN(4, MIN(r.size.width, r.size.height) / 2)].CGPath;
+    [CATransaction commit];
+}
+
+static void AoeHideBox(void) {
+    CAShapeLayer *box = AoeBox;
+    if (!box) return;
+    AoeBox = nil;
+    [CATransaction begin];
+    [CATransaction setAnimationDuration:0.14];
+    [CATransaction setCompletionBlock:^{ [box removeFromSuperlayer]; }];
+    box.opacity = 0;
+    [CATransaction commit];
+}
+
 - (void)beginBox {
     T.state = AoeTouchBox;
     T.clickCount = 0;
+    AoeHideBox();
+    if (AoeCurrentMode() == AoeModeNormal && self.window) {
+        UIView *ground = self;
+        while (ground.superview && ground.superview != self.window) ground = ground.superview;
+        AoeBox = [CAShapeLayer layer];
+        AoeBox.fillColor = [UIColor colorWithRed:1 green:0.93 blue:0.76 alpha:0.14].CGColor;
+        AoeBox.strokeColor = [UIColor colorWithRed:1 green:0.93 blue:0.76 alpha:0.95].CGColor;
+        AoeBox.lineWidth = 2;
+        [self.window.layer insertSublayer:AoeBox above:ground.layer];
+        [self showBox:T.last];
+    }
     if (!T.direct) { [self fallbackBeginBox]; return; }
     [self tell:AoeCurrentMode() == AoeModePlaceLine ? AoeActPress : AoeActBox at:T.start count:0];
     [self dragTo:T.last];
@@ -302,6 +335,7 @@ static BOOL AoePlacing(void) {
     CGPoint pt = [touch locationInView:self.window];
     CGFloat dy = pt.y - T.last.y;
     T.last = pt;
+    if (T.state == AoeTouchBox) [self showBox:pt];
     CGFloat dist = hypot(pt.x - T.start.x, pt.y - T.start.y);
     BOOL slid = dist >= (T.pencil ? AoePencilSlop : AoeFingerSlop);
     if (!T.direct && [self fallbackMoveTo:pt by:dy slid:slid]) return;
@@ -335,6 +369,7 @@ static BOOL AoePlacing(void) {
     AoeTouchState was = T.state;
     T.state = AoeTouchIdle;
     AoePrimary = nil;
+    AoeHideBox();
     if (!T.direct && [self fallbackEnd:was at:pt touch:touch cancelled:cancelled]) return;
     switch (was) {
         case AoeTouchPending: if (!cancelled) [self tapAt:T.start]; return;
@@ -509,6 +544,7 @@ static BOOL AoePlacing(void) {
 
 // A hardware pointer, the Pencil or leaving the app ends whatever the fingers were doing.
 - (void)abortDirectTouch {
+    AoeHideBox();
     if (!T.direct) [self fallbackAbort];
     else if (T.state == AoeTouchBox) [self tell:AoeActAbort at:T.last count:0];
     else if (T.state == AoeTouchInterface) [self tell:AoeActLetGo at:T.last count:0];
@@ -535,6 +571,7 @@ static BOOL AoePlacing(void) {
     placed = placing;
     if (AoeInMatch() && !AoeInMenu()) return;
     // A dialog opened or the match ended under the fingers.
+    AoeHideBox();
     if (T.state == AoeTouchBox && T.direct) [self tell:AoeActAbort at:T.last count:0];
     else if (T.state == AoeTouchMap) [self letMapRest];
     else if (T.state != AoeTouchPending && T.state != AoeTouchHeld && T.state != AoeTouchGhost) return;
