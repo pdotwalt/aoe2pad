@@ -28,7 +28,7 @@ static void AoeFaultWord(const char *name, uint64_t v) {
     *p++ = '\n';
     (void)!write(AoeFaultFile, s, (size_t)(p - s));
 }
-static bool AoeFaultRead(uint64_t at, void *to, size_t n) {
+__attribute__((unused)) static bool AoeFaultRead(uint64_t at, void *to, size_t n) {
     vm_size_t got = 0;
     return at > 4096 && vm_read_overwrite(mach_task_self(), (vm_address_t)at, n, (vm_address_t)to, &got) == KERN_SUCCESS && got == n;
 }
@@ -36,10 +36,11 @@ static bool AoeFaultRead(uint64_t at, void *to, size_t n) {
 static void AoeFaultNoted(int sig, siginfo_t *info, void *context) {
     int before = errno;
     if (!atomic_flag_test_and_set(&AoeFaultSeen)) {
-        const __typeof__(*((ucontext_t *)context)->uc_mcontext) *m = ((ucontext_t *)context)->uc_mcontext;
         AoeFaultWord("signal", (uint64_t)sig);
         AoeFaultWord("code", (uint64_t)info->si_code);
         AoeFaultWord("address", (uint64_t)info->si_addr);
+#if defined(__arm64__)                      // the simulator's build has a slice for Intel
+        const __typeof__(*((ucontext_t *)context)->uc_mcontext) *m = ((ucontext_t *)context)->uc_mcontext;
         AoeFaultWord("esr", m->__es.__esr);
         AoeFaultWord("pc", (uint64_t)arm_thread_state64_get_pc(m->__ss));
         AoeFaultWord("lr", (uint64_t)arm_thread_state64_get_lr(m->__ss));
@@ -55,6 +56,7 @@ static void AoeFaultNoted(int sig, siginfo_t *info, void *context) {
             AoeFaultWord(name, v);
             if (AoeFaultRead(v, at, sizeof(at))) for (int k = 0; k < 6; k++) AoeFaultWord("    ", at[k]);
         }
+#endif
     }
     errno = before;
     const struct sigaction *n = &AoeFaultNext[sig];
