@@ -111,7 +111,7 @@ static void map(void) {
     act(AoeActBox, 300, 200, 0, 0);
     for (int i = 0; i < 9; i++) { act(AoeActDrag, 300 + i * 20, 200 + i * 10, 0, 0); frames(1); }
     act(AoeActLift, 480, 300, 0, 0); frames(1);
-    ONLY("box from 300,200 | box to 480,300");
+    ONLY("box from 300,200 | box 300,200 to 480,300");
     CHECK(Hand == AoeHandFree);
     fresh(Knight, 0);
     act(AoeActBox, 300, 200, 0, AoeShift); act(AoeActDrag, 400, 300, 0, 0); frames(3);
@@ -162,7 +162,7 @@ static void map(void) {
     act(AoeActBox, 300, 200, 0, 0); frames(1);
     act(AoeActLift, 400, 300, 0, 0);
     Now += 2;
-    frames(1); ONLY("box from 300,200 | box to 400,300");
+    frames(1); ONLY("box from 300,200 | box 300,200 to 400,300");
     // More than the queue holds: old wishes are dropped, the last ones arrive.
     fresh(Knight, 0);
     for (int i = 0; i < 100; i++) act(AoeActTap, i + 100, 300, 1, 0);

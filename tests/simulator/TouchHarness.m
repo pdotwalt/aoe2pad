@@ -437,7 +437,7 @@ static void script(void) {
     rest(0.36);
     slide(f, 760, 460, 12);
     lift(f);
-    check([seen() isEqualToString:@"box from 500,300 | box to 760,460"], @"hold and drag draws the box from the first point");
+    check([seen() isEqualToString:@"box from 500,300 | box 500,300 to 760,460"], @"hold and drag draws the box from the first point");
 
     // Placing
     fresh(NULL, 0);
@@ -584,7 +584,7 @@ static void script(void) {
     slide(f, 720, 460, 5);
     lift(g);
     lift(f);
-    check([seen() isEqualToString:@"box from 500,300 | box to 720,460"], @"Pencil drag draws a box at once, the resting hand is ignored");
+    check([seen() isEqualToString:@"box from 500,300 | box 500,300 to 720,460"], @"Pencil drag draws a box at once, the resting hand is ignored");
     fresh(Knight, 0);
     f = finger(900, 500);
     rest(0.02);

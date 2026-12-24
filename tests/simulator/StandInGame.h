@@ -68,12 +68,20 @@ static int gStartBox(void *v, int action, void *cursor, int mods) {
     note("box from %d,%d%s", pt(c->x), pt(c->y), mods ? " shift" : "");
     return 0;
 }
+// As in the game: one corner is where the hand came down (0x34), the other follows the moves (0x21c).
 static void gEndBox(void *v) {
-    if (AOE_AT(int32_t, v, 0x218) == 2) note("box to %d,%d", pt(AOE_AT(int32_t, v, 0x34)), pt(AOE_AT(int32_t, v, 0x38)));
-    else note("box dropped");
+    int x = AOE_AT(int32_t, v, 0x34), y = AOE_AT(int32_t, v, 0x38), x2 = AOE_AT(int32_t, v, 0x21c), y2 = AOE_AT(int32_t, v, 0x220);
+    if (AOE_AT(int32_t, v, 0x218) != 2) note("box dropped");
+    else if (abs(x2 - x) <= 1 && abs(y2 - y) < 2) note("box of no size");
+    else note("box %d,%d to %d,%d", pt(x), pt(y), pt(x2), pt(y2));
     AOE_AT(int32_t, v, 0x218) = 0;
 }
-static int gLeftMove(void *v, void *e) { (void)v; (void)e; return 1; }
+static int gLeftMove(void *v, void *event) {
+    AoeEvent *e = event;
+    AOE_AT(int32_t, v, 0x21c) = e->x;
+    AOE_AT(int32_t, v, 0x220) = e->y;
+    return 1;
+}
 static int gLeftUp(void *v, void *event) {
     AoeEvent *e = event;
     if (AOE_AT(int32_t, v, 0x218)) { gEndBox(v); return 1; }

@@ -381,8 +381,10 @@ static inline void AoeGameTap(const AoeGame *g, void *view, AoeEvent *e) {
     if (twoButtons) *twoButtons = before;
 }
 
+// Where the hand came down. The corner of a box that stays put is read from here, so this is set
+// once; the corner that moves (0x21c) is kept by the game's own move function.
 static inline void AoeSetTouchPoint(void *view, const AoeEvent *e) {
-    AOE_AT(int32_t, view, 0x34) = e->x;     // where the view believes the hand is
+    AOE_AT(int32_t, view, 0x34) = e->x;
     AOE_AT(int32_t, view, 0x38) = e->y;
 }
 
@@ -477,16 +479,15 @@ static inline void AoeActOnMap(const AoeGame *g, void *view, AoeHand *hand, cons
         }
         case AoeActDrag: {
             AoeEvent e = AoeEventFor(view, a, AoeKindMove);
-            if (*hand == AoeHandBox && AOE_AT(int32_t, view, 0x218)) {
-                AoeSetTouchPoint(view, &e);
-                g->leftMove(view, &e);
-            } else if (*hand == AoeHandPress) AOE_METHOD(view, 0x90, int, void *, void *)(view, &e);
+            if (*hand == AoeHandBox && AOE_AT(int32_t, view, 0x218)) g->leftMove(view, &e);
+            else if (*hand == AoeHandPress) AOE_METHOD(view, 0x90, int, void *, void *)(view, &e);
             return;
         }
         case AoeActLift: {
             AoeEvent e = AoeEventFor(view, a, AoeKindUp);
             if (*hand == AoeHandBox && AOE_AT(int32_t, view, 0x218)) {
-                AoeSetTouchPoint(view, &e);
+                AoeEvent m = AoeEventFor(view, a, AoeKindMove);
+                g->leftMove(view, &m);          // the last corner counts too
                 g->leftUp(view, &e);
                 // A box drawn back to its start is a click to the game, which marks it with mode 6.
                 if (AOE_AT(int32_t, game, 0xa88) == 6) g->setMode(game, 0, 0);
