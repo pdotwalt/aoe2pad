@@ -78,31 +78,19 @@
 - (BOOL)canBecomeFirstResponder { return YES; }
 - (BOOL)hasText { return YES; }
 
-static NSDictionary<NSString *, NSNumber *> *AoeKeysByCharacter(void) {     // value: Mac key, +256 with Shift
-    static NSMutableDictionary *map;
-    if (map) return map;
-    map = [NSMutableDictionary dictionary];
-    for (NSInteger hid = 4; hid <= 56; hid++) for (int shift = 1; shift >= 0; shift--) {
-        unsigned short key;
-        NSString *plain, *text;
-        if (AoeMapHardwareKey(hid, shift, &key, &plain, &text)) map[text] = @(key + (shift && ![text isEqualToString:plain] ? 256 : 0));
-    }
-    return map;
-}
-
-- (void)type:(NSString *)s {
-    NSNumber *k = AoeKeysByCharacter()[s];
-    unsigned short key = k ? k.unsignedShortValue & 255 : 127;      // no such key: the text counts
-    NSUInteger flags = k && k.integerValue >= 256 ? 1UL << 17 : 0;
-    AoePostKeyEvent(key, s, s.lowercaseString, flags, YES);
-    AoePostKeyEvent(key, s, s.lowercaseString, flags, NO);
+// Return, Tab and Delete do something, everything else is text.
+- (void)pressKey:(unsigned short)key character:(NSString *)s {
+    AoePostKeyEvent(key, s, s, 0, YES);
+    AoePostKeyEvent(key, s, s, 0, NO);
 }
 - (void)insertText:(NSString *)text {
     [text enumerateSubstringsInRange:NSMakeRange(0, text.length) options:NSStringEnumerationByComposedCharacterSequences
                           usingBlock:^(NSString *c, NSRange r, NSRange e, BOOL *stop) {
         (void)r; (void)e; (void)stop;
-        [self type:[c isEqualToString:@"\n"] ? @"\r" : c];
+        if ([c isEqualToString:@"\n"]) [self pressKey:36 character:@"\r"];
+        else if ([c isEqualToString:@"\t"]) [self pressKey:48 character:@"\t"];
+        else if ([c rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location == NSNotFound) AoePostText(c);
     }];
 }
-- (void)deleteBackward { [self type:@"\177"]; }
+- (void)deleteBackward { [self pressKey:51 character:@"\177"]; }
 @end

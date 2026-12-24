@@ -76,13 +76,14 @@ bool AoeVirtualKeyIsHeld(uint16_t key) {
     return key < 128 && atomic_load(&AoeVirtualKeyHeld[key]);
 }
 
-static void AoePostKeyEvent(unsigned short macKey, NSString *chars, NSString *plain, NSUInteger flags, BOOL pressed) {
+enum { AoeKeyDownEvent = 10, AoeKeyUpEvent = 11, AoeTextEvent = 15 };      // the last one is NSEventTypeApplicationDefined
+static void AoePostTyped(NSUInteger type, unsigned short macKey, NSString *chars, NSString *plain, NSUInteger flags) {
     NSTimeInterval ts = NSProcessInfo.processInfo.systemUptime;
     dispatch_async(dispatch_get_main_queue(), ^{
         NSWindow *w = AoeKeyWindow;
         if (!w) return;
         id<AoeMouseEventProto> ev = [NSClassFromString(@"NSEvent") new];
-        ev.type = pressed ? 10 : 11;
+        ev.type = type;
         ev.keyCode = macKey;
         ev.characters = chars;
         ev.charactersIgnoringModifiers = plain;
@@ -93,6 +94,13 @@ static void AoePostKeyEvent(unsigned short macKey, NSString *chars, NSString *pl
         ((void (*)(id, SEL, id, BOOL))objc_msgSend)(app, sel_registerName("postEvent:atStart:"), ev, NO);
     });
 }
+static void AoePostKeyEvent(unsigned short macKey, NSString *chars, NSString *plain, NSUInteger flags, BOOL pressed) {
+    AoePostTyped(pressed ? AoeKeyDownEvent : AoeKeyUpEvent, macKey, chars, plain, flags);
+}
+// Text of the iPad keyboard, in the same queue as the keys. It is no key press: letters are no hotkeys
+// then, and characters no key of a Mac has are fine. The game's key handling writes outside of its table
+// when it does not know a key.
+static void AoePostText(NSString *text) { AoePostTyped(AoeTextEvent, 0, text, text, 0); }
 
 // --- Shared Touch/Overlay State ---
 
@@ -1033,8 +1041,32 @@ void AoeUpdateVisibleGameWindows(void) {
     }
     if (next) ((void (*)(id, SEL, id))objc_msgSend)(next, sel, event);
 }
+// The view of the game that takes text: usually the one with the focus, or it is further down.
+- (id)deTextTarget {
+    SEL insert = sel_registerName("insertText:replacementRange:");
+    for (id v = self.firstResponder, next; v; v = next == v ? nil : next) {
+        if (AoeHasHandler(object_getClass(v), insert)) return v;
+        next = ((id (*)(id, SEL))objc_msgSend)(v, sel_registerName("nextResponder"));
+    }
+    NSMutableArray *views = [NSMutableArray array];
+    if (self.contentView) [views addObject:self.contentView];
+    while (views.count) {
+        id v = views.firstObject;
+        [views removeObjectAtIndex:0];
+        if (AoeHasHandler(object_getClass(v), insert)) return v;
+        if ([v isKindOfClass:NSView.class]) [views addObjectsFromArray:[(NSView *)v deSubviews] ?: @[]];
+    }
+    return nil;
+}
 - (void)sendEvent:(id<AoeMouseEventProto>)ev {
     NSUInteger type = ev.type;
+    if (type == AoeTextEvent) {
+        id target = ev.characters.length ? [self deTextTarget] : nil;
+        if (target) ((void (*)(id, SEL, id, NSRange))objc_msgSend)(target, sel_registerName("insertText:replacementRange:"),
+                                                                   ev.characters, NSMakeRange(NSNotFound, 0));
+        else if (ev.characters.length) AOE_LOG("no view takes text");
+        return;
+    }
     if ((type >= 1 && type <= 7) || type == 22 || (type >= 25 && type <= 27)) {
         UIView *host = self.contentView.deHost;
         CGPoint local = CGPointMake(ev.locationInWindow.x + host.bounds.origin.x,

@@ -69,6 +69,7 @@ static void mouse(NSString *name, NSEvent *e) {
 - (void)scrollWheel:(NSEvent *)e { note("mouse wheel %+.0f", e.deltaY); }
 - (void)keyDown:(NSEvent *)e { note("key %d", e.keyCode); }
 - (void)keyUp:(NSEvent *)e { (void)e; }
+- (void)insertText:(id)text replacementRange:(NSRange)range { (void)range; note("text %s", [text UTF8String]); }
 - (void)mouseUp:(NSEvent *)e {
     Ups++;
     mouse(@"up", e);
@@ -648,6 +649,18 @@ static void script(void) {
     fresh(NULL, 0);
     tap(UnitX, UnitY);
     check(has(@"select") && !cursorShown() && noPointer() && keyNamed(@"Idle"), @"the next touch takes the cursor away and brings the rails back");
+
+    // The iPad keyboard: text is text, only Return and Delete are keys.
+    clear();
+    onMain(^{
+        id<UIKeyInput> keyboard = [NSClassFromString(@"AoeSoftKeyboard") new];
+        [keyboard insertText:@"Stö 1"];
+        [keyboard deleteBackward];
+        [keyboard insertText:@"\n"];
+    });
+    rest(0.2);
+    check([seen() isEqualToString:@"text S | text t | text ö | text   | text 1 | key 51 | key 36"], @"typing reaches the game as text, in order");
+    clear();
 
     // Interruption
     fresh(NULL, 0);
