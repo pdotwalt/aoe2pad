@@ -146,7 +146,8 @@ static void AoeLayoutValue(const char *name, size_t len, int page, char *out, si
 static char *AoePictureFor(const char *text, int page) {
     static const char Width[] = "\"width\": 5120", Height[] = "\"height\": 2160";
     int pictures = AoeLayoutCount(text, "5120");
-    char *out = pictures ? malloc(strlen(text) + 1) : NULL, *to = out;      // the new numbers are no longer
+    size_t size = strlen(text) + 1;                 // enough, the new numbers are no longer
+    char *out = pictures ? malloc(size) : NULL, *to = out;
     if (!out) return NULL;
     for (const char *p = text;;) {
         const char *hit = strstr(p, Width), *h = hit ? hit + sizeof(Width) - 1 : NULL;
@@ -155,7 +156,7 @@ static char *AoePictureFor(const char *text, int page) {
         if (strncmp(h + gap, Height, sizeof(Height) - 1) != 0) { free(out); return NULL; }
         memcpy(to, p, (size_t)(hit - p));
         to += hit - p;
-        to += sprintf(to, "\"width\": %d%.*s\"height\": %d", AoeBackgroundWidth * page / AoePageHeight, (int)gap, h, page);
+        to += snprintf(to, size - (size_t)(to - out), "\"width\": %d%.*s\"height\": %d", AoeBackgroundWidth * page / AoePageHeight, (int)gap, h, page);
         p = h + gap + sizeof(Height) - 1;
         pictures--;
     }
