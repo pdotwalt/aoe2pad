@@ -114,6 +114,7 @@ static FakeEvent *Ev;
 static void onMain(dispatch_block_t b) { if (NSThread.isMainThread) b(); else dispatch_sync(dispatch_get_main_queue(), b); }
 // Waits, and on a slow machine until the game has drawn about as many frames as a fast one would.
 static int Frames, InputFrame;
+static BOOL MapCovered;         // the game shows another screen in front of the match
 static void rest(double s) {
     int until = Frames + (int)(s * 50);
     usleep((useconds_t)(s * 1e6));
@@ -561,6 +562,20 @@ static void script(void) {
     lift(f);
     check(has(@"box dropped") && !has(@"menu"), @"a dialog opening during a box drops the box");
 
+    // The game stands still for a moment, as it does when it saves; the finger lands before the next frame.
+    fresh(Knight, 0);
+    __block FakeTouch *late;
+    onMain(^{ usleep(1000000); late = finger(500, 300); });
+    rest(0.05);
+    lift(late);
+    check([seen() isEqualToString:@"move to 500,300"], @"after a hitch of the game, a tap still goes to the map");
+    fresh(Knight, 0);
+    onMain(^{ MapCovered = YES; Ui_.menuTakes = 1; Ui_.panelTakes = 0; });
+    rest(0.9);
+    tap(900, 700);
+    check(has(@"menu down 900,700") && !has(@"move to"), @"another screen in front of the match gets the taps");
+    onMain(^{ MapCovered = NO; });
+
     // Pencil
     fresh(NULL, 0);
     f = press(500, 300, UITouchTypePencil);
@@ -786,7 +801,7 @@ static NSWindow *Mac;
     NSApplication *app = [NSApplication sharedApplication];
     NSEvent *e;
     while ((e = [app nextEventMatchingMask:NSUIntegerMax untilDate:nil inMode:nil dequeue:YES])) [app sendEvent:e];
-    if (Base) { AoeBridgeMenuFrame(NULL, 1 / 60.0f); AoeBridgeFrame(View_); }
+    if (Base) { AoeBridgeMenuFrame(NULL, 1 / 60.0f); if (!MapCovered) AoeBridgeFrame(View_); }
 }
 @end
 

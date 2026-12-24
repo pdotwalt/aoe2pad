@@ -14,11 +14,12 @@ static NSString *const AoePrefBridgeOff = @"Aoe2PadTouchBridgeOff";
 
 static AoeGame Game;
 static atomic_bool Active;
-static os_unfair_lock Lock = OS_UNFAIR_LOCK_INIT;   // guards Input, UiInput, State, StateTime
+static os_unfair_lock Lock = OS_UNFAIR_LOCK_INIT;   // guards Input, UiInput, State and the three below
 static AoeGameInput Input;
 static AoeActs UiInput;
 static AoeGameState State;
-static double StateTime;
+static double StateTime, InterfaceTime;             // when the map and the interface were last updated
+static int InterfaceOnly;                           // updates of the interface since the map's last one
 // Only on the game's thread:
 static AoeCam Camera;
 static AoeHand Hand;
@@ -94,6 +95,7 @@ static void AoePublish(void *view, double now) {
                    s.mode != State.mode || s.rotatable != State.rotatable;
     memcpy(&State, &s, offsetof(AoeGameState, area) + (size_t)s.areas * sizeof(AoeIntRect));
     StateTime = now;
+    InterfaceOnly = 0;
     os_unfair_lock_unlock(&Lock);
     if (changed) dispatch_async(dispatch_get_main_queue(), ^{
         [NSNotificationCenter.defaultCenter postNotificationName:AoeGameStateDidChange object:nil];
@@ -131,6 +133,10 @@ static void AoeRunMenus(double now) {
 void AoeBridgeMenuFrame(void *interface, float seconds) {
     double now = CACurrentMediaTime();
     MenuFrameAt = now;
+    os_unfair_lock_lock(&Lock);
+    InterfaceTime = now;
+    if (InterfaceOnly < 1000) InterfaceOnly++;
+    os_unfair_lock_unlock(&Lock);
     AoeSizePanels();
     AoeRunMenus(now);
     if (MenuUpdate) MenuUpdate(interface, seconds);
@@ -251,11 +257,12 @@ void AoeBridgeSetEnabled(BOOL enabled) {
 AoeGameState AoeBridgeState(void) {
     os_unfair_lock_lock(&Lock);
     AoeGameState s = State;
-    double age = CACurrentMediaTime() - StateTime;
+    // The interface goes on without the map: another screen is in front of the match. When both stand
+    // still, the game only hitches, and what was on screen still is.
+    bool covered = (InterfaceOnly >= 10 && InterfaceTime - StateTime > 0.6) || CACurrentMediaTime() - StateTime > 3;
     os_unfair_lock_unlock(&Lock);
     if (!AoeBridgeActive() || !AoeScreen(&Game)) s.inMatch = false;
-    // The map is not being drawn: something else is on screen.
-    else if (age > 0.6) s.menu = true;
+    else if (covered) s.menu = true;
     return s;
 }
 
