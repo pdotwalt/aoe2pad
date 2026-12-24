@@ -13,6 +13,7 @@
 static const double AoeMenuHold = 0.25;     // s; a resting finger presses, if nothing can scroll
 static const double AoeTwice = 0.35;        // s between the taps of a double tap
 static const double AoeTwiceNear = 0.024;   // of the screen height; fingers land a little off
+static const double AoeAimNear[] = { 0.012, 0.022 };     // of the screen height; so far beside a button still hits it
 static const double AoeListGlide = 0.5;     // s; time constant of a thrown list, as on iPad
 static const double AoeListNotch = 0.035;   // of the screen height; for lists that only know steps
 
@@ -106,6 +107,22 @@ static inline void *AoeListUnder(const AoeGame *g, bool across, bool *fixed) {
     return NULL;
 }
 
+// Whether something that takes a tap is under the point last told. What fills the screen does not
+// count: the game lays invisible buttons behind its menus and dialogs.
+static inline bool AoeControlUnder(const AoeGame *g) {
+    void *game = AoeBaseGame(g);
+    if (!game || !g->takesInput(game, 1) || !AOE_AT(void *, g->base, AoeAtInterface) || !g->windows()) return false;
+    void *pointer = g->pointer(), *e = pointer ? g->under(pointer) : NULL;
+    if (!e) return false;
+    e = AOE_METHOD(e, 0, void *, void *)(e);
+    e = e ? g->visualOf(e) : NULL;
+    void *types[] = { g->buttonType(), g->entryType(), g->textType(), g->rangeType() };
+    for (int depth = 0; e && depth < 256; depth++, e = g->parentOf(e))
+        for (int i = 0; i < 4; i++)
+            if (AoeIs(e, types[i])) return !(AOE_AT(float, e, 0xf4) > 1500 && AOE_AT(float, e, 0xf8) > 1000);
+    return false;
+}
+
 static inline void AoeListDrop(const AoeGame *g, AoeUi *ui) {
     if (ui->alive && __atomic_fetch_add((int32_t *)ui->alive + 1, -1, __ATOMIC_ACQ_REL) == 1) g->freeCounts(ui->alive, 8);
     ui->list = ui->alive = NULL;
@@ -166,6 +183,23 @@ static inline bool AoeSkipVideo(const AoeGame *g) {
 
 static inline double AoeUiDistance(AoeVec a, AoeVec b) { return hypot(a.x - b.x, a.y - b.y); }
 
+// Points at what the finger means: a finger is less exact than a mouse, so a touch right beside a
+// button counts for the button.
+static inline AoeVec AoeUiAim(const AoeGame *g, AoeUi *ui, AoeVec p) {
+    static const double way[8][2] = { {0, -1}, {0, 1}, {-1, 0}, {1, 0}, {-0.7, -0.7}, {0.7, -0.7}, {-0.7, 0.7}, {0.7, 0.7} };
+    AoeUiTell(g, ui, AoeUiMove, p, 0);
+    if (ui->zone != AoeZoneMenu || AoeControlUnder(g)) return p;
+    for (int i = 0; i < 16; i++) {
+        double r = AoeAimNear[i / 8] * ui->h;
+        AoeVec q = { p.x + way[i % 8][0] * r, p.y + way[i % 8][1] * r };
+        if (q.x < 0 || q.y < 0 || q.x >= ui->w || q.y >= ui->h) continue;
+        AoeUiTell(g, ui, AoeUiMove, q, 0);
+        if (AoeControlUnder(g)) return q;
+    }
+    AoeUiTell(g, ui, AoeUiMove, p, 0);
+    return p;
+}
+
 static inline void AoeUiPress(const AoeGame *g, AoeUi *ui, AoeVec p) {
     AoeUiTell(g, ui, AoeUiDown, p, 0);
     ui->state = AoeUiPressed;
@@ -223,7 +257,7 @@ static inline void AoeUiAct(const AoeGame *g, AoeUi *ui, const AoeAct *a, double
             AoeListDrop(g, ui);
             ui->state = AoeUiOpen;
             if (ui->zone == AoeZoneMinimap) AoeUiPress(g, ui, p);
-            else AoeUiTell(g, ui, AoeUiMove, p, 0);
+            else ui->start = AoeUiAim(g, ui, p);
             return;
         }
         case AoeActSlide:

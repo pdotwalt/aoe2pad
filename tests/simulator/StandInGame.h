@@ -139,8 +139,8 @@ static void gMenu(void *s) { (void)s; note("game menu"); }
 // at twice its size, a slider at 700..1000 x 300..340, buttons everywhere else.
 // Like the real controls, they ask whether the button is down before they take a press.
 static struct { double x, y; bool pressed, armed, panelPressed; int panelTakes, menuTakes; } Ui_;
-static uint8_t *List_, *Entries_, *Side_, *Bar_, *Slider_, *Leaf_[4];
-static int ListType, RangeType;
+static uint8_t *List_, *Entries_, *Side_, *Bar_, *Slider_, *Leaf_[4], *Button_, *Behind_;
+static int ListType, RangeType, ButtonType, EntryType, TextType;
 static int32_t Counts[3][2];
 
 static int gTakes(void *g, int menus) { (void)g; return menus ? Ui_.menuTakes : Ui_.panelTakes; }
@@ -186,13 +186,14 @@ static int gLeave(void *w) { (void)w; Ui_.x = Ui_.y = -1; note("menu left alone"
 static int gDrop(void *w) { (void)w; Ui_.pressed = false; note("menu press dropped"); return 1; }
 
 static void *elementOf(void *input) { return (uint8_t *)input - 0x98; }
-static int isA(void *e, void *type) { return AOE_AT(int, e, 0x300) == (type == &ListType ? 1 : type == &RangeType ? 2 : -1); }
+static int isA(void *e, void *type) { return AOE_AT(int, e, 0x300) == (type == &ListType ? 1 : type == &RangeType ? 2 : type == &ButtonType ? 3 : -1); }
 static void *gUnder(void *pointer) {
     (void)pointer;
     double x = Ui_.x, y = Ui_.y;
     uint8_t *e = x >= 380 && x < 400 && y >= 200 && y < 600 ? Bar_ : x >= 100 && x < 400 && y >= 200 && y < 600 ? Leaf_[0] :
                  x >= 450 && x < 600 && y >= 200 && y < 600 ? Leaf_[1] : x >= 100 && x < 400 && y >= 650 && y < 750 ? Leaf_[2] :
-                 x >= 700 && x < 1000 && y >= 300 && y < 340 ? Slider_ : x < 0 ? NULL : Leaf_[3];
+                 x >= 700 && x < 1000 && y >= 300 && y < 340 ? Slider_ :
+                 x >= 1100 && x < 1150 && y >= 500 && y < 530 ? Button_ : x < 0 ? NULL : Leaf_[3];
     return e ? e + 0x98 : NULL;
 }
 static AoePointF gPointIn(void *pointer, void *input) {
@@ -204,6 +205,9 @@ static void *gVisual(void *e) { return e; }
 static void *gParent(void *e) { return AOE_AT(void *, e, 0x308); }
 static void *gListType(void) { return &ListType; }
 static void *gRangeType(void) { return &RangeType; }
+static void *gButtonType(void) { return &ButtonType; }
+static void *gEntryType(void) { return &EntryType; }
+static void *gTextType(void) { return &TextType; }
 static void gScrollTo(void *list, int what, float to, void *none) {
     if (none || what != (list == Side_ ? 9 : 10)) note("BAD SCROLL");
     AOE_AT(float, list, what == 9 ? 0x1d4 : 0x1e0) = to;
@@ -216,7 +220,7 @@ static int skipped(void *p, void *event) { (void)p; note(AOE_AT(int32_t, event, 
 
 static uint8_t *block(size_t n) { return calloc(1, n); }
 
-static uint8_t *element(int kind /* 0 plain, 1 list, 2 slider or scroll bar */, void *parent, int32_t *counts) {
+static uint8_t *element(int kind /* 0 plain, 1 list, 2 slider or scroll bar, 3 button */, void *parent, int32_t *counts) {
     static void *methods[8], *input[1];
     methods[7] = (void *)isA;
     input[0] = (void *)elementOf;
@@ -295,7 +299,11 @@ static void buildGame(uint8_t *memory) {        // memory: 0x5b00000 zeroed byte
     Leaf_[0] = element(0, List_, NULL);
     Leaf_[1] = element(0, Entries_, NULL);
     Leaf_[2] = element(0, Side_, NULL);
-    Leaf_[3] = element(0, NULL, NULL);
+    Button_ = element(0, element(3, NULL, NULL), NULL);         // its text
+    sizes(AOE_AT(void *, Button_, 0x308), 50, 30, 0, 0, 0, 0);
+    Behind_ = element(3, NULL, NULL);           // invisible, as large as the screen
+    sizes(Behind_, 3840, 2160, 0, 0, 0, 0);
+    Leaf_[3] = element(0, Behind_, NULL);
     Ui_.panelTakes = Ui_.menuTakes = 1;
 }
 
@@ -310,6 +318,7 @@ static AoeGame standInGame(void) {
         .allBuildings = gAllOf, .groupKey = gGroup, .gameMenu = gMenu, .takesInput = gTakes, .panels = gPanels,
         .panelInput = gPanelInput, .windows = gWindows, .pointAt = gPoint, .press = gPress, .release = gRelease, .wheel = gWheel,
         .leave = gLeave, .dropPress = gDrop, .pointer = gWindows, .under = gUnder, .pointIn = gPointIn, .visualOf = gVisual,
-        .parentOf = gParent, .listType = gListType, .rangeType = gRangeType, .scrollTo = gScrollTo, .freeCounts = gFree, .keyState = gKey,
+        .parentOf = gParent, .listType = gListType, .rangeType = gRangeType, .buttonType = gButtonType, .entryType = gEntryType, .textType = gTextType,
+         .scrollTo = gScrollTo, .freeCounts = gFree, .keyState = gKey,
     };
 }

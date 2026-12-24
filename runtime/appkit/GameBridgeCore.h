@@ -96,6 +96,9 @@ _Static_assert(sizeof(AoeWidgetInput) == 0x48 && offsetof(AoeWidgetInput, w) == 
     F(void *, parentOf, (void *element), 0x2595a08) \
     F(void *, listType, (void), 0x246d460) \
     F(void *, rangeType, (void), 0x244467c) \
+    F(void *, buttonType, (void), 0x21e0be8) \
+    F(void *, entryType, (void), 0x23afffc) \
+    F(void *, textType, (void), 0x24f519c) \
     F(void, scrollTo, (void *list, int what, float offset, void *none), 0x2473598) \
     F(void, freeCounts, (void *counts, size_t size), 0x2403914) \
     F(int, keyState, (int key), 0xc779d0)

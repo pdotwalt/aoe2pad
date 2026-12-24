@@ -157,6 +157,24 @@ static void menus(void) {
     // Twice, a little off: the game gets the same spot.
     touchAt(906, 704, AoeZoneMenu); act(AoeActRelease, 906, 704, 0, 0); frames(3);
     SEES("menu left alone | menu down 900,700 | menu up 900,700 | menu left alone");
+    // Right beside a button counts for the button; further away, and on it, the finger's own place.
+    double near = 0.012 * PxH / Scale, far = 0.022 * PxH / Scale;
+    double beside[][2] = { {1125, 530 + near * 0.8}, {1125, 500 - near * 0.8}, {1100 - far * 0.9, 515}, {1150 + far * 0.6, 500 - far * 0.6} };
+    for (int i = 0; i < 4; i++) {
+        fresh(NULL, 0);
+        touchAt(beside[i][0], beside[i][1], AoeZoneMenu); frames(1);
+        CHECK(Ui_.x >= 1100 && Ui_.x < 1150 && Ui_.y >= 500 && Ui_.y < 530);
+        double x = Ui_.x, y = Ui_.y;
+        act(AoeActRelease, beside[i][0], beside[i][1], 0, 0); frames(3);
+        char down[64];
+        snprintf(down, sizeof(down), "menu down %d,%d | menu up %d,%d", (int)lrint(x), (int)lrint(y), (int)lrint(x), (int)lrint(y));
+        CHECK(strstr(Notes, down));
+    }
+    fresh(NULL, 0);
+    touchAt(1125, 530 + far * 1.3, AoeZoneMenu); frames(1); CHECK(fabs(Ui_.y - (530 + far * 1.3)) < 1);
+    act(AoeActLetGo, 1125, 560, 0, 0); frames(2);
+    touchAt(1102, 528, AoeZoneMenu); frames(1); CHECK(fabs(Ui_.x - 1102) < 1 && fabs(Ui_.y - 528) < 1);
+    act(AoeActLetGo, 1102, 528, 0, 0); frames(2);
     // Four taps within one frame are four presses.
     fresh(NULL, 0);
     for (int i = 0; i < 4; i++) { touchAt(700 + 90 * i, 800, AoeZoneMenu); act(AoeActRelease, 700 + 90 * i, 800, 0, 0); }
