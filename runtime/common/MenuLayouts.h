@@ -18,6 +18,7 @@ enum { AoePageWidth = 3840, AoePageHeight = 2160, AoeBackgroundWidth = 5120 };
 
 typedef struct { const char *file, *find, *put; int times; } AoeLayoutRule;
 
+#define AOE_LARGER "<Grid.LayoutTransform><ScaleTransform ScaleX=\"1.25\" ScaleY=\"1.25\" /></Grid.LayoutTransform>"
 static const AoeLayoutRule AoeLayoutRules[] = {
     // Behind all menus
     { "screen/screendefaultbackground.xaml", "<Canvas Width=\"3840\" Height=\"2160\"", "<Canvas Width=\"3840\" Height=\"@H@\"", 1 },
@@ -64,7 +65,27 @@ static const AoeLayoutRule AoeLayoutRules[] = {
     { "tab/tabsingleplayercreategamesettings.xaml", "Margin=\"0,0,0,20\"", "Margin=\"0,0,0,@20+2@\"", 18 },
     { "tab/tabsingleplayercreatemapsettings.xaml", "Margin=\"0,0,0,20\"", "Margin=\"0,0,0,@20+2@\"", 6 },
     { "tab/tabsingleplayercreatemapsettings.xaml", "Height=\"66\"", "Height=\"@66+7@\"", 3 },
+
+    // Dialogs, a quarter larger
+    { "dialog/dialogingamemenu.xaml", "<Grid MinWidth=\"1100\" MinHeight=\"100\" HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\">",
+      "<Grid MinWidth=\"1100\" MinHeight=\"100\" HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\">" AOE_LARGER, 1 },
+    { "dialog/dialogsimplesettingsmenu.xaml", "<Grid MinWidth=\"1100\" MinHeight=\"100\" HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\">",
+      "<Grid MinWidth=\"1100\" MinHeight=\"100\" HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\">" AOE_LARGER, 1 },
+    { "dialog/dialogyesnoboxgeneral.xaml", "<Grid MinWidth=\"950\" MinHeight=\"100\" HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\">",
+      "<Grid MinWidth=\"950\" MinHeight=\"100\" HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\">" AOE_LARGER, 1 },
+    { "dialog/dialognoyesboxgeneral.xaml", "<Grid MinWidth=\"950\" MinHeight=\"100\" HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\">",
+      "<Grid MinWidth=\"950\" MinHeight=\"100\" HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\">" AOE_LARGER, 1 },
+    { "dialog/dialogsimplesingleplayer.xaml", "<Grid MinWidth=\"1200\" MinHeight=\"100\" HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\">",
+      "<Grid MinWidth=\"1200\" MinHeight=\"100\" HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\">" AOE_LARGER, 1 },
+    { "dialog/dialogsimplesingleplayer.xaml", "<Canvas Width=\"2200\" Height=\"2160\">", "<Canvas Width=\"2760\" Height=\"2160\">", 1 },
+    { "dialog/dialogsimplesingleplayer.xaml", "<Grid Height=\"2160\" Width=\"2160\">", "<Grid Height=\"2160\" Width=\"2720\">", 1 },
+    { "dialog/dialogsimplelearntoplay.xaml", "<Grid MinWidth=\"1200\" MinHeight=\"100\" HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\">",
+      "<Grid MinWidth=\"1200\" MinHeight=\"100\" HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\">" AOE_LARGER, 1 },
+    { "dialog/dialogsimplelearntoplay.xaml", "<Canvas Width=\"2200\" Height=\"2160\">", "<Canvas Width=\"2760\" Height=\"2160\">", 1 },
+    { "dialog/dialogsimplelearntoplay.xaml", "<Grid Height=\"2160\" Width=\"2160\">", "<Grid Height=\"2160\" Width=\"2720\">", 1 },
 };
+
+#undef AOE_LARGER
 
 // Height of the page for a screen, or 0 when the game's own page fits.
 static int AoeLayoutHeight(double width, double height) {
