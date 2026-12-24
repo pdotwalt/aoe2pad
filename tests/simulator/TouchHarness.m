@@ -565,7 +565,7 @@ static void script(void) {
     // The game stands still for a moment, as it does when it saves; the finger lands before the next frame.
     fresh(Knight, 0);
     __block FakeTouch *late;
-    onMain(^{ usleep(1000000); late = finger(500, 300); });
+    onMain(^{ usleep(4000000); late = finger(500, 300); });
     rest(0.05);
     lift(late);
     check([seen() isEqualToString:@"move to 500,300"], @"after a hitch of the game, a tap still goes to the map");

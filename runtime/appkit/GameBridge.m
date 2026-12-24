@@ -258,8 +258,8 @@ AoeGameState AoeBridgeState(void) {
     os_unfair_lock_lock(&Lock);
     AoeGameState s = State;
     // The interface goes on without the map: another screen is in front of the match. When both stand
-    // still, the game only hitches, and what was on screen still is.
-    bool covered = (InterfaceOnly >= 10 && InterfaceTime - StateTime > 0.6) || CACurrentMediaTime() - StateTime > 3;
+    // still, however long, the game only hitches, and what was on screen still is.
+    bool covered = InterfaceOnly >= 10 && InterfaceTime - StateTime > 0.6;
     os_unfair_lock_unlock(&Lock);
     if (!AoeBridgeActive() || !AoeScreen(&Game)) s.inMatch = false;
     else if (covered) s.menu = true;
