@@ -59,9 +59,10 @@ int main(int argc, char **argv) {
     #define PORT(x, y, at) "{\"ViewPort\": {\"xorigin\": " x ", \"yorigin\": " y ", \"width\": 3840, \"height\": 2160, \"alignment\": \"" at "\"}, "
     #define PICTURE(w, h) "\"Image\": {\"width\": " w ", \"height\": " h ", \"noclip\": true}"
     #define REST "\"Widgets\": [{\"ViewPort\": {\"xorigin\": 0, \"yorigin\": 0}}]"
-    #define LISTS(line, high) "\"height\": " high ", \"height\": " high ", \"linesize\": " line ", \"linesize\": 400"
-    t = AoeLayoutFor("widgetui/screenmapselection.json", PORT("0", "0", "TopLeft") REST PICTURE("5120", "2160") LISTS("40", "380"), 2880);
-    assert(t && strcmp(t, PORT("1920", "1080", "CentreCentre") REST PICTURE("5120", "2160") LISTS("72", "616")) == 0);
+    #define LISTS(line, high, back) "\"Name\": \"DropDownListBox\", \"height\": " high ", \"height\": " back ", \"linesize\": " line ", \"Name\": \"Other\", \"height\": 380, \"linesize\": 40, "
+    t = AoeLayoutFor("widgetui/screenmapselection.json", PORT("0", "0", "TopLeft") REST PICTURE("5120", "2160") LISTS("40", "380", "380") LISTS("45", "530", "180") LISTS("52", "1200", "1100") LISTS("54", "380", "380") LISTS("40", "0", "0") LISTS("32", "900", "600"), 2880);
+    assert(t && strcmp(t, PORT("1920", "1080", "CentreCentre") REST PICTURE("5120", "2160")
+                       LISTS("72", "616", "616") LISTS("72", "764", "246") LISTS("72", "1060", "1060") LISTS("54", "380", "380") LISTS("40", "0", "0") LISTS("72", "1060", "1060")) == 0);
     free(t);
     t = AoeLayoutFor("widgetui/screenloadgame.json", "{\r\n \"ViewPort\" :\r\n {\t\"xorigin\": 0,\r\n\"yorigin\": 0, \"width\": 3840,\"height\": 2160, \"alignment\": \"TopLeft\"}, " REST PICTURE("5120", "2160"), 2880);
     assert(t && strstr(t, "{\r\n " "\"ViewPort\": {\"xorigin\": 1920") && strstr(t, PICTURE("5866", "2475")));   // 2880 / (1920 / 1650)
@@ -75,9 +76,20 @@ int main(int argc, char **argv) {
     free(t);
     assert(!AoeLayoutFor("widgetui/screenmainmenu.json", PICTURE("5120", "2000"), 2880));
     assert(!AoeLayoutFor("widgetui/screenmainmenu.json", PICTURE("5120", "2160") "\"x\": 5120", 2880));
-    assert(!AoeLayoutFor("widgetui/screenmainmenu.json", PICTURE("4000", "2160") LISTS("40", "380") LISTS("40", "379"), 2880));
+    assert(!AoeLayoutFor("widgetui/screenmainmenu.json", PICTURE("4000", "2160") LISTS("20", "380", "380") LISTS("400", "380", "380"), 2880));
+    // The tech tree: the picture around the others covers the screen, they keep their size.
+    #define TREE(high, look) "{\"Name\": \"Background\", \"ViewPort\": {\"height\": 2160}, \"Image\": {\"width\": 17147,\r\n \"height\": " high ", \"noclip\": true}, " \
+        "\"Material\": \"" look "\", \"Name\": \"BackgroundLeft\", \"Image\": {\"height\": 2160}, \"Material\": \"BackgroundMiddleTechTree\"}"
+    t = AoeLayoutFor("widgetui/screentechtree.json", TREE("2160", "None") LISTS("50", "300", "300"), 2880);
+    assert(t && strcmp(t, TREE("2880", "DefaultBackground") LISTS("72", "394", "394")) == 0);
+    free(t);
+    assert(!AoeLayoutFor("widgetui/screentechtree.json", TREE("2160", "Other"), 2880) && !AoeLayoutFor("widgetui/screentechtree.json", TREE("2000", "None"), 2880));
     assert(!AoeLayoutFor("widgetui/other.json", PICTURE("5120", "2160"), 2880));
     assert(AoePageZoom(1440, 2880) > 1.333 && AoePageZoom(1440, 2880) < 1.334 && AoePageZoom(1440, 2647) < 1.23);
+    // Dialogs: as much as the screen has room for
+    AoeGameDialog small = { 950, 1400, 0, true }, wide = { 2800, 800, 0, false }, high = { 900, 2500, 0, false };
+    assert(AoeDialogZoom(&small, 2880) == 1.5 && AoeDialogZoom(&small, 2160) == 1 && AoeDialogZoom(&small, 1700) == 1 && AoeDialogZoom(&small, 2647) < 1.35);
+    assert(AoeDialogZoom(&wide, 2880) < 1.33 && AoeDialogZoom(&high, 2880) == 1.12);
     assert(AoePageZoom(1650, 2880) < 1.17 && AoePageZoom(0, 2880) == 1 && AoePageZoom(1440, 2160) == 1 && AoePageZoom(1440, 1700) == 1);
 
     // Clicks become taps, and options about mouse buttons keep their names.

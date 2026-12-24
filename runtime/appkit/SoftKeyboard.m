@@ -3,6 +3,8 @@
 
 @interface AoeSoftKeyboard : UIView <UIKeyInput>
 @property(nonatomic) BOOL wanted;
+@property(nonatomic) CGRect field;          // 0..1 of the game's view, null when not known
+@property(nonatomic) CGRect keyboard;       // of the screen
 @property(nonatomic, weak) UIView *shifted;
 @end
 
@@ -21,13 +23,25 @@
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
     [nc addObserver:kb selector:@selector(focusChanged:) name:AoeTextFocusDidChange object:nil];
     // A tap into a field that still has the focus while the keyboard was put away.
-    [nc addObserver:kb selector:@selector(raise) name:AoeMenuTapped object:nil];
+    [nc addObserver:kb selector:@selector(tapped) name:AoeMenuTapped object:nil];
     [nc addObserver:kb selector:@selector(frameChanged:) name:UIKeyboardWillChangeFrameNotification object:nil];
 }
 
 - (void)focusChanged:(NSNotification *)n {
     self.wanted = n.object != nil;
+    BOOL known = self.wanted && ![n.object isKindOfClass:NSNumber.class];
+    self.field = known ? [n.object CGRectValue] : CGRectNull;
     if (!self.wanted) { [self resignFirstResponder]; return; }
+    if (self.isFirstResponder) [self makeRoom:0.25];
+    else if (!n.userInfo[AoeTextFocusWaits]) [self raise];
+}
+
+- (void)tapped {
+    AoeGameViewHost *host = (AoeGameViewHost *)AoeKeyWindow.contentView.deHost;
+    if (!CGRectIsNull(self.field) && [host isKindOfClass:AoeGameViewHost.class]) {
+        AoeVec f = [host fraction:T.start];
+        if (!CGRectContainsPoint(CGRectInset(self.field, -0.01, -0.01), CGPointMake(f.x, f.y))) return;
+    }
     [self raise];
 }
 
@@ -39,19 +53,25 @@
     [self becomeFirstResponder];
 }
 
-// The field was just tapped, so it is near the last touch: keep that spot above the keyboard.
+// Keeps the field above the keyboard. Where it is not known it was just tapped, so it is near the last touch.
 - (void)frameChanged:(NSNotification *)n {
+    self.keyboard = [n.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+    [self makeRoom:[n.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue]];
+}
+
+- (void)makeRoom:(NSTimeInterval)duration {
     UIView *host = self.shifted ?: AoeKeyWindow.contentView.deHost;
     UIWindow *w = host.window;
     if (!w) return;
-    CGRect kb = [w convertRect:[n.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue] fromCoordinateSpace:w.screen.coordinateSpace];
+    CGRect kb = [w convertRect:self.keyboard fromCoordinateSpace:w.screen.coordinateSpace];
     CGFloat up = 0;
     if (self.isFirstResponder && kb.size.height > 120 && CGRectIntersectsRect(kb, w.bounds)) {
-        up = MAX(0, T.start.y - host.transform.ty + 70 - CGRectGetMinY(kb));
+        CGFloat low = CGRectIsNull(self.field) ? T.start.y - host.transform.ty + 70 : CGRectGetMaxY(self.field) * host.bounds.size.height + 20;
+        up = MAX(0, low - CGRectGetMinY(kb));
         up = MIN(up, kb.size.height);
     }
     self.shifted = up > 0 ? host : nil;
-    [UIView animateWithDuration:[n.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue]
+    [UIView animateWithDuration:duration
                      animations:^{ host.transform = up > 0 ? CGAffineTransformMakeTranslation(0, -up) : CGAffineTransformIdentity; }];
 }
 

@@ -24,6 +24,8 @@ enum {
     AoeAtMenuUpdate = 0x4aa5880,            // entry of the interface's method table
     AoeFnMenuUpdate = 0x3b0f7b8,
     AoeAtMovie = 0x4a0fbc0, AoeAtOldMovie = 0x49fbfa8,      // method tables of the two video players
+    AoeAtApplication = 0x56918d0,
+    AoeAtTreeWidth = 0x59fa0a4,             // of the tech tree, in units of its page
 };
 
 typedef struct { float x, y; } AoePointF;
@@ -93,6 +95,7 @@ _Static_assert(sizeof(AoeWidgetInput) == 0x48 && offsetof(AoeWidgetInput, w) == 
     F(int, dropPress, (void *windows), 0x259bd48) \
     F(void, setFirstRow, (void *list, int row), 0x2ab19cc) \
     F(void, drawList, (void *list, uint32_t z), 0x2ab41f4) \
+    F(void *, findWidget, (void *page, const char *name), 0x2a8b4ac) \
     F(void *, pointer, (void), 0x23ef5e0) \
     F(void *, under, (void *pointer), 0x23f5c6c) \
     F(AoePointF, pointIn, (void *pointer, void *element), 0x23f0db4) \
@@ -188,6 +191,7 @@ static inline void AoeActAdd(AoeActs *q, AoeAct a) {
 typedef struct {
     AoeCamInput cam;
     bool touch;             // fingers or Pencil are in use, not a hardware mouse
+    bool pointing;          // and point at the map: a building being placed is there, or Pencil hovers
     AoeActs acts;           // for the map
 } AoeGameInput;
 
@@ -529,6 +533,9 @@ static inline uint64_t AoeGameFrame(const AoeGame *g, void *view, AoeCam *cam, A
     uint8_t edge = 0;
     bool off = in->touch && prefs;
     if (off) { edge = AOE_AT(uint8_t, prefs, 0x381); AOE_AT(uint8_t, prefs, 0x381) = 0; }
+    // What lies under the pointer is drawn while the mouse is inside the window, which only a mouse tells.
+    void *app = in->touch ? AOE_AT(void *, g->base, AoeAtApplication) : NULL;
+    if (app) AOE_AT(uint8_t, app, 0x95) = in->pointing;
     uint64_t result = g->update(view);
     if (off) AOE_AT(uint8_t, prefs, 0x381) = edge;
     if (AoeViewReady(g, view)) AoeMoveCamera(g, view, cam, &in->cam, now);

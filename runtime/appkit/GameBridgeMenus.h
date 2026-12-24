@@ -5,7 +5,7 @@
 //
 //   Menu     touching highlights, lifting presses; a slide moves the list under the finger, or
 //            the slider, scroll bar or picture if there is no list to move. The lists of the older
-//            screens are moved by GameBridgePages.h.
+//            screens are moved by GameBridgePages.h, and there a finger beside a slider takes it, too.
 //   Panel    touching highlights and shows the tooltip, lifting presses what is under the finger
 //   Minimap  pressed as long as the finger is down
 //   Video    a tap skips it
@@ -37,9 +37,11 @@ typedef struct {
     double unit, from, grip;        // list units per px, offset and finger when it was taken
     double offset, speed, tick;     // speed in px/s
     AoeTrail trail;
-    // The list of an older screen under the finger
+    // The list of an older screen under the finger, or the slider
     AoePageLists *pages;    // NULL without them
     AoePageList rows;
+    bool slider;
+    double beside;          // from the finger to the place it holds the slider at, px
     AoeActs todo;
 } AoeUi;
 
@@ -67,8 +69,10 @@ static inline void AoeUiTell(const AoeGame *g, AoeUi *ui, AoeUiSend what, AoeVec
         memset(&in, 0, sizeof(in));
         in.left = what == AoeUiDown || (what == AoeUiMove && ui->state == AoeUiPressed);
         in.shift = (ui->modifiers & AoeShift) != 0;
-        in.x = gone ? -64 : (float)x;
+        // Away is above the middle: at the left or right edge the tech tree would go on scrolling.
+        in.x = gone ? (float)(ui->w / 2) : (float)x;
         in.y = gone ? -64 : (float)y;
+        if (!gone && ui->pages) __atomic_store_n(&ui->pages->edge, x < 0.04 * ui->w || x > 0.96 * ui->w, __ATOMIC_RELEASE);
         in.wheel = what == AoeUiStep ? step : 0;
         in.w = (float)ui->w;
         in.h = (float)ui->h;
@@ -180,9 +184,10 @@ static inline bool AoeRowsUnder(const AoeGame *g, const AoeUi *ui, AoeVec p, dou
     return ui->pages && ui->zone == AoeZoneMenu && game && g->takesInput(game, 0) &&
            AoePageListAt(ui->pages, p.x / ui->w, p.y / ui->h, now, found);
 }
+static inline double AoeRowsAlong(const AoeUi *ui, AoeVec p) { return ui->rows.across ? p.x : p.y; }
 static inline void AoeUiHoldRows(const AoeGame *g, AoeUi *ui, double now) {
     ui->from = AoeRowsTake(ui->pages, &ui->rows, now);
-    ui->grip = ui->at.y;
+    ui->grip = AoeRowsAlong(ui, ui->at);
     ui->state = AoeUiRows;
     ui->trail.count = 0;
     AoeTrailAdd(&ui->trail, ui->at, now);
@@ -223,6 +228,20 @@ static inline AoeVec AoeUiAim(const AoeGame *g, AoeUi *ui, AoeVec p) {
     return p;
 }
 
+// The slider of an older screen beside the finger. Its knob is taken where it is, so that it does not jump.
+static inline bool AoeUiTakeSlider(const AoeGame *g, AoeUi *ui, AoeVec p, double now) {
+    void *game = AoeBaseGame(g);
+    AoePageSlider s = { 0 };
+    if (!ui->pages || ui->zone != AoeZoneMenu || !game || !g->takesInput(game, 0) ||
+        !AoePageSliderAt(ui->pages, p.x / ui->w, p.y / ui->h, ui->w / ui->h, now, &s)) return false;
+    double x = fmin(fmax(p.x, s.x * ui->w), (s.x + s.w) * ui->w), knob = s.knob * ui->w;
+    if (fabs(p.x - knob) < 1.5 * AoeSliderNear * ui->h) x = knob;
+    ui->beside = x - p.x;
+    ui->start = (AoeVec){ x, s.y * ui->h };
+    AoeUiTell(g, ui, AoeUiMove, ui->start, 0);
+    return true;
+}
+
 static inline void AoeUiPress(const AoeGame *g, AoeUi *ui, AoeVec p) {
     AoeUiTell(g, ui, AoeUiDown, p, 0);
     ui->state = AoeUiPressed;
@@ -230,9 +249,12 @@ static inline void AoeUiPress(const AoeGame *g, AoeUi *ui, AoeVec p) {
 
 static inline void AoeUiSlide(const AoeGame *g, AoeUi *ui, double now) {
     AoeVec d = { ui->at.x - ui->start.x, ui->at.y - ui->start.y };
-    bool across = fabs(d.x) > fabs(d.y), fixed;
-    void *list = AoeListUnder(g, across, &fixed);
-    if (list) { AoeListTake(g, ui, list, across, now); return; }
+    bool across = fabs(d.x) > fabs(d.y), fixed = ui->slider;
+    if (!fixed) {
+        if (AoeRowsUnder(g, ui, ui->start, now, &ui->rows) && ui->rows.across) { AoeUiHoldRows(g, ui, now); return; }
+        void *list = AoeListUnder(g, across, &fixed);
+        if (list) { AoeListTake(g, ui, list, across, now); return; }
+    }
     if (!fixed && AoeRowsUnder(g, ui, ui->start, now, &ui->rows)) {
         fixed = ui->start.x >= ui->rows.bar * ui->w;
         if (!fixed) { AoeUiHoldRows(g, ui, now); return; }
@@ -262,6 +284,8 @@ static inline void AoeUiEnd(AoeUi *ui) {
 
 static inline void AoeUiAct(const AoeGame *g, AoeUi *ui, const AoeAct *a, double now) {
     AoeVec p = { a->at.x * ui->w, a->at.y * ui->h };
+    if (a->kind == AoeActTouch) ui->slider = false;
+    else if (ui->slider && ui->state != AoeUiFree) p = (AoeVec){ p.x + ui->beside, ui->start.y };
     ui->modifiers = a->modifiers;
     switch (a->kind) {
         case AoeActTouch: {
@@ -289,7 +313,7 @@ static inline void AoeUiAct(const AoeGame *g, AoeUi *ui, const AoeAct *a, double
             }
             ui->state = AoeUiOpen;
             if (ui->zone == AoeZoneMinimap) AoeUiPress(g, ui, p);
-            else ui->start = AoeUiAim(g, ui, p);
+            else if (!(ui->slider = AoeUiTakeSlider(g, ui, p, now))) ui->start = AoeUiAim(g, ui, p);
             return;
         }
         case AoeActSlide:
@@ -300,7 +324,7 @@ static inline void AoeUiAct(const AoeGame *g, AoeUi *ui, const AoeAct *a, double
                 AoeListMove(g, ui, ui->from - (AoeAlong(ui, p) - ui->grip) * ui->unit);
             } else if (ui->state == AoeUiRows) {
                 AoeTrailAdd(&ui->trail, p, now);
-                AoeRowsMove(ui->pages, ui->from - (p.y - ui->grip) * AoeRowsPer(ui));
+                AoeRowsMove(ui->pages, ui->from - (AoeRowsAlong(ui, p) - ui->grip) * AoeRowsPer(ui));
             } else if (ui->state == AoeUiSteps) AoeUiStepTo(g, ui);
             else if (ui->state != AoeUiFree) AoeUiTell(g, ui, AoeUiMove, p, 0);
             return;
@@ -330,7 +354,7 @@ static inline void AoeUiAct(const AoeGame *g, AoeUi *ui, const AoeAct *a, double
                 ui->tick = now;
                 AoeUiEnd(ui);
             } else if (ui->state == AoeUiRows) {
-                double v = a->kind == AoeActRelease ? AoeTrailVelocity(&ui->trail, now).y : 0;
+                double v = a->kind == AoeActRelease ? AoeRowsAlong(ui, AoeTrailVelocity(&ui->trail, now)) : 0;
                 AoeRowsThrow(ui->pages, -v * AoeRowsPer(ui), now);
                 AoeUiEnd(ui);
             } else {
@@ -376,8 +400,8 @@ static inline void AoeUiFrame(const AoeGame *g, AoeUi *ui, const AoeActs *fresh,
         bool fixed, ignored;
         AoePageList rows;
         ui->held = true;
-        if (!AoeListUnder(g, false, &fixed) && !AoeListUnder(g, true, &ignored) &&
-            !(AoeRowsUnder(g, ui, ui->start, now, &rows) && ui->start.x < rows.bar * ui->w)) AoeUiPress(g, ui, ui->start);
+        if (ui->slider || (!AoeListUnder(g, false, &fixed) && !AoeListUnder(g, true, &ignored) &&
+            !(AoeRowsUnder(g, ui, ui->start, now, &rows) && ui->start.x < rows.bar * ui->w))) AoeUiPress(g, ui, ui->start);
     }
     if (ui->state == AoeUiFree && ui->speed != 0) {
         double dt = now - ui->tick, k = exp(-dt / AoeListGlide);

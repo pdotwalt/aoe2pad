@@ -8,7 +8,7 @@
 
 static void standInNote(const char *line);      // the test keeps the notes
 
-static uint8_t *Base, *Game_, *Player, *View_, *Screen_, *Prefs, *Program, *Settings, *SettingNode, *Areas, *Draw;
+static uint8_t *App_, *Base, *Game_, *Player, *View_, *Screen_, *Prefs, *Program, *Settings, *SettingNode, *Areas, *Draw;
 static uint8_t *MUnit, *MVillager, *MHouse, *Knight, *Villager, *House;
 static double Scale = 1, PxW, PxH;
 enum { UnitX = 700, UnitY = 420, HouseX = 1000, HouseY = 420 };     // points
@@ -120,6 +120,9 @@ static int gHandDown(void *v, void *e) { return gHand(v, e, "set down"); }
 static int gHandMove(void *v, void *e) { return gHand(v, e, "drag"); }
 static int gHandUp(void *v, void *e) { return gHand(v, e, AOE_AT(int32_t, Game_, 0xa88) < 100 ? "built" : "target"); }
 
+// Whether the game takes the pointer for being inside its window: only then it draws what lies under it.
+static bool pointed(void) { return AOE_AT(uint8_t, App_, 0x95) != 0; }
+
 // --- Commands ---
 
 static void gAttackMove(void *s) { (void)s; note("attack move"); AOE_AT(int32_t, Game_, 0xa88) = 137; }
@@ -167,7 +170,7 @@ static void gPanelInput(void *p, const AoeWidgetInput *in) {
     if (in->w != (float)PxW || in->h != (float)PxH) note("BAD PANEL SIZE");
     if (in->wheel) note("panel wheel %+d", in->wheel);
     else if (in->left != Ui_.panelPressed) note("panel %s %d,%d%s", in->left ? "down" : "up", pt(in->x), pt(in->y), in->shift ? " shift" : "");
-    else if (in->x < 0) note("panel left alone");
+    else if (in->x < 0 || in->y < 0) note("panel left alone");
     else note("panel at %d,%d", pt(in->x), pt(in->y));
     Ui_.panelPressed = in->left;
 }
@@ -256,7 +259,7 @@ static void sizes(uint8_t *list, float w, float h, float extentW, float extentH,
 
 static void buildGame(uint8_t *memory) {        // memory: 0x5b00000 zeroed bytes
     Base = memory;
-    uint8_t **all[] = { &Game_, &Player, &Screen_, &Prefs, &Program, &Settings, &SettingNode, &Areas, &Draw,
+    uint8_t **all[] = { &App_, &Game_, &Player, &Screen_, &Prefs, &Program, &Settings, &SettingNode, &Areas, &Draw,
                         &MUnit, &MVillager, &MHouse, &Knight, &Villager, &House };
     for (size_t i = 0; i < sizeof(all) / sizeof(*all); i++) *all[i] = block(0x2000);
     View_ = block(0x14000);
@@ -266,6 +269,7 @@ static void buildGame(uint8_t *memory) {        // memory: 0x5b00000 zeroed byte
     viewMethods[0x98 / 8] = (void *)gHandUp;
     AOE_AT(void *, View_, 0) = viewMethods;
     AOE_AT(void *, Base, AoeAtBaseGame) = Game_;
+    AOE_AT(void *, Base, AoeAtApplication) = App_;
     AOE_AT(void *, Base, AoeAtScreen) = Screen_;
     AOE_AT(void *, Base, AoeAtSettings) = Settings;
     AOE_AT(void *, Base, AoeAtInterface) = Base;

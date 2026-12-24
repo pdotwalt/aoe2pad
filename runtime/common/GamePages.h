@@ -4,6 +4,8 @@
 // allows, which leaves them small on an iPad with bars above and below. Their content keeps clear of
 // the left and right edge, so on a squarer screen a page can be enlarged until its content fills it.
 // MenuLayouts.h moves the origin of such a page to its middle, GameBridgePages.h does the scaling.
+#include <stdbool.h>
+
 typedef struct {
     const char *name;       // file in widgetui
     int reach;              // how far the content goes from the middle, 0 = the page keeps its size
@@ -23,9 +25,23 @@ static const AoeGamePage AoeGamePages[] = {
     { "screenachievements", 1540, 0x4a1aac0 }, { "screenmultiplayermatchmaking", 1600, 0x4a255b8 },
     { "screenloadgame", 1650, 0x4a1f940 }, { "screenrestoregame", 1650, 0x4a28680 },
     { "BrowseModsScreen", 0, 0 }, { "ScreenCredits", 0, 0 }, { "scenarioslideshow", 0, 0 }, { "screenmainmenu", 0, 0 },
-    { "screenmultiplayerlobbytransition", 0, 0 }, { "screenplayerprofileinspector", 0, 0 },
+    { "screenmultiplayerlobbytransition", 0, 0 }, { "screenplayerprofileinspector", 0, 0 }, { "screentechtree", 0, 0 },
 };
 enum { AoeGamePageCount = sizeof(AoeGamePages) / sizeof(*AoeGamePages) };
+
+// Its dialogs, in the middle of the screen. In a match most of them follow the size of the panels, these do not.
+typedef struct { int width, height; unsigned methods; bool keeps; } AoeGameDialog;     // keeps: fills an iPad already, only its scale is ours
+static const AoeGameDialog AoeGameDialogs[] = {
+    { 950, 1400, 0x4a147c8, true },                                 // menu of a match
+    { 1280, 720, 0x4a175d8, false },                                // yes or no
+    { 1560, 800, 0x4a13058, false }, { 1560, 800, 0x4a13158, false }, { 1560, 800, 0x4a13258, false }, { 1560, 800, 0x4a13358, false },
+    { 1560, 800, 0x4a13458, false }, { 1560, 800, 0x4a13558, false }, { 1560, 800, 0x4a13658, false }, { 1560, 800, 0x4a13758, false },
+    { 1820, 1180, 0x4a13958, false }, { 1820, 1233, 0x4a14390, false }, { 1660, 1200, 0x4a12d58, false },      // clans
+    { 1660, 1160, 0x4a152b8, false }, { 1660, 1160, 0x4a153b8, false }, { 1280, 720, 0x4a15ee0, false },       // lobby
+    { 1280, 720, 0x4a16068, false }, { 1464, 800, 0x4a16668, false }, { 1280, 720, 0x4a16868, false },
+    { 1280, 800, 0x4a16968, false }, { 1830, 1310, 0x4a17268, false },
+};
+enum { AoeGameDialogCount = sizeof(AoeGameDialogs) / sizeof(*AoeGameDialogs) };
 
 // How much a page is enlarged on a screen that is `height` high at a width of 3840.
 static inline double AoePageZoom(int reach, double height) {
@@ -33,4 +49,12 @@ static inline double AoePageZoom(int reach, double height) {
     double zoom = height / 2160, most = 1920.0 / reach;
     if (zoom > most) zoom = most;
     return zoom > 1.02 ? zoom : 1;
+}
+
+// The same for a dialog: half as large again on an iPad, as the panels of a match are.
+static inline double AoeDialogZoom(const AoeGameDialog *d, double height) {
+    double zoom = 1 + 1.5 * (height / 2160 - 1), wide = 3700.0 / d->width, high = (height - 80) / d->height;
+    if (zoom > wide) zoom = wide;
+    if (zoom > high) zoom = high;
+    return zoom > 1.5 ? 1.5 : zoom > 1.02 ? zoom : 1;
 }

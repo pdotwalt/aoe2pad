@@ -8,8 +8,10 @@
 
 // Posted on the main thread when something the touch controls show has changed.
 extern NSString *const AoeGameStateDidChange;
-// Posted on the main thread when a text field of the game gets (object @YES) or loses the focus.
-extern NSString *const AoeTextFocusDidChange;
+// Posted on the main thread when a text field of the game gets or loses the focus. The object is nil when
+// none has it, otherwise a CGRect (0..1 of the screen) where the field is known, @YES where not. With
+// AoeTextFocusWaits the keyboard comes when the field is tapped, without it at once.
+extern NSString *const AoeTextFocusDidChange, *const AoeTextFocusWaits;
 
 void AoeInstallGameBridge(void);            // once, before the game starts
 BOOL AoeBridgeActive(void);

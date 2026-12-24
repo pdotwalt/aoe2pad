@@ -178,25 +178,60 @@ static char *AoeCentredPage(const char *text) {
     return out;
 }
 
-static int AoeNumber(char *text, const char *what, const char *was, const char *now) {
+// The number after "what": between p and end, and where it is; -1 when there is none.
+static int AoeNumber(const char *p, const char *end, const char *what, const char **at) {
     char find[40];
-    int n = 0;
-    size_t len = (size_t)snprintf(find, sizeof(find), "\"%s\": %s", what, was);
-    for (char *p = text; (p = strstr(p, find)); p += len) {
-        if (p[len] >= '0' && p[len] <= '9') continue;
-        if (now) memcpy(p + len - strlen(was), now, strlen(was));       // equally long
-        n++;
-    }
-    return n;
+    snprintf(find, sizeof(find), "\"%s\": ", what);
+    p = strstr(p, find);
+    if (!p || p >= end) return -1;
+    *at = p + strlen(find);
+    return **at >= '0' && **at <= '9' ? atoi(*at) : -1;
 }
 
-// Drop-down lists have rows of 40 units, 380 for the whole list and once more for what lies behind it.
-static bool AoeTallerRows(char *text) {
-    int lists = AoeNumber(text, "linesize", "40", NULL);
-    if (!lists || AoeNumber(text, "height", "380", NULL) != 2 * lists) return false;
-    AoeNumber(text, "linesize", "40", "72");
-    AoeNumber(text, "height", "380", "616");
-    return true;
+// Drop-down lists have rows of 32 to 53 units. Each is as high as a finger in a new text, with as many rows
+// as before: the list gives its height, what lies behind it once more, and then that of a row. NULL when
+// there is nothing to change.
+static char *AoeTallerRows(const char *text) {
+    enum { Row = 72, Between = 2, Edges = 16, Most = 14 };
+    static const char List[] = "\"Name\": \"DropDownListBox\"";
+    char *out = malloc(strlen(text) + 8 * (size_t)AoeLayoutCount(text, List) + 1), *to = out;
+    bool changed = false;
+    if (!out) return NULL;
+    const char *p = text, *next = strstr(text, List);
+    while (next) {
+        const char *list = next + sizeof(List) - 1, *at[3];
+        next = strstr(list, List);
+        const char *end = next ? next : list + strlen(list);
+        int size = AoeNumber(list, end, "linesize", &at[2]);
+        int box = size >= 32 && size <= 53 ? AoeNumber(list, at[2], "height", &at[0]) : -1, back = box > 0 ? AoeNumber(at[0], at[2], "height", &at[1]) : -1;
+        if (box < 100 || back < 100 || box > 1200 || back > 1200) continue;
+        int was[3] = { box, back, size };
+        for (int i = 0; i < 3; i++) {
+            int rows = (was[i] - Edges) / (size + Between);
+            memcpy(to, p, (size_t)(at[i] - p));
+            to += at[i] - p;
+            to += sprintf(to, "%d", i == 2 ? Row : (rows < Most ? rows : Most) * (Row + Between) + Edges + 8);
+            p = at[i] + strspn(at[i], "0123456789");
+        }
+        changed = true;
+    }
+    strcpy(to, p);
+    if (changed) return out;
+    free(out);
+    return NULL;
+}
+
+// The tech tree is a strip of 2160 units. Above and below, where a squarer screen shows nothing, the picture
+// behind the other screens fills it: the widget around its three pictures has none of its own.
+static char *AoeTreeBackdrop(const char *text, int page) {
+    static const char None[] = "\"Material\": \"None\"", High[] = "\"height\": 2160", Ours[] = "\"Material\": \"DefaultBackground\"";
+    const char *first = strstr(text, "\"BackgroundLeft\""), *none = strstr(text, None), *image = strstr(text, "\"Image\"");
+    const char *high = image ? strstr(image, High) : NULL;
+    if (!first || !none || !high || !(image < high && high < none && none < first) || !strstr(first, "BackgroundMiddleTechTree")) return NULL;
+    char *out = malloc(strlen(text) + sizeof(Ours) + 16);
+    if (out) sprintf(out, "%.*s\"height\": %d%.*s%s%s", (int)(high - text), text, page, (int)(none - high) - (int)sizeof(High) + 1, high + sizeof(High) - 1,
+                     Ours, none + sizeof(None) - 1);
+    return out;
 }
 
 // One of the older screens for a page this high, to be freed; NULL when nothing changes.
@@ -206,9 +241,10 @@ static char *AoeOldScreenFor(const AoeGamePage *g, const char *original, int pag
     int cover = (int)(page / (text ? zoom : 1) + 0.999);
     bool changed = text != NULL;
     if (!text && !(text = strdup(original))) return NULL;
-    char *larger = cover > AoePageHeight ? AoePictureFor(text, cover) : NULL;
-    if (larger) { free(text); text = larger; changed = true; }
-    changed |= AoeTallerRows(text);
+    for (int i = 0; i < 3; i++) {
+        char *better = i == 0 ? (cover > AoePageHeight ? AoePictureFor(text, cover) : NULL) : i == 1 ? AoeTallerRows(text) : AoeTreeBackdrop(text, page);
+        if (better) { free(text); text = better; changed = true; }
+    }
     if (changed) return text;
     free(text);
     return NULL;

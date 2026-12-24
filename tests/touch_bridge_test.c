@@ -169,6 +169,12 @@ static void map(void) {
     frames(1); SEES("move to 199,300"); NOT("move to 100,300");
     // No scrolling at the screen edge while fingers are in use, and the setting survives.
     CHECK(AOE_AT(uint8_t, Prefs, 0x381) == 1);
+    // A building being placed is drawn while it is pointed at. What a mouse does stays the game's business.
+    CHECK(!pointed());
+    In.pointing = true; frames(1); CHECK(pointed());
+    In.pointing = false; frames(1); CHECK(!pointed());
+    In.touch = false; AOE_AT(uint8_t, App_, 0x95) = 1; frames(1); CHECK(pointed());
+    In.touch = true; frames(1); CHECK(!pointed());
 }
 
 static void menus(void) {

@@ -50,7 +50,7 @@ static void screen(unsigned methods, bool centred, float w, float h) {
     AOE_AT(void *, table, 0x60) = (void *)preScale;
     AOE_AT(void *, table, 0x68) = (void *)postOffset;
     AOE_AT(void *, table, 0x70) = (void *)preOffset;
-    if (!Page_) Page_ = block(0x400);
+    if (!Page_) Page_ = block(0x800);
     AOE_AT(void *, Page_, 0) = table;
     AOE_AT(float, Page_, 0x2c) = centred ? 1920 : 0;
     AOE_AT(float, Page_, 0x30) = centred ? 1080 : 0;
@@ -68,18 +68,35 @@ static void screen(unsigned methods, bool centred, float w, float h) {
 // --- Its lists ---
 
 enum { Columns = 3, MaxRows = 400 };
-typedef struct { void *methods[8]; int row, column; } Cell;
+typedef struct { void *methods[8]; int row, column; } Cell;        // methods[3] is where a cell has its widget
 typedef struct { void *list; int row, column; float x, y, w, h, cx, cy, cw, ch; } Drawn;
 static Drawn Drawn_[2000];
 static int DrawnCount;
 
+// A cell can be made of widgets, which ask for the edges they are cut off at themselves.
+static AoeCellKind Kind;
+static float *listEdges(void *list) { (void)list; static float all[4] = { 0, 0, 3840, 2880 }; return all; }
+static uint8_t *Picture, *Icon;
+static void widgetDrawn(void *widget, float *clip) {
+    void *from = AOE_AT(void *, widget, 0xe0);
+    memcpy(clip, AOE_METHOD(from, 0x48, float *, void *)(from), 16);
+}
+
 static void cellDraw(void *cell, void *list, const void *look, const float *at, uint32_t z, const float *clip, int selected) {
     Cell *c = cell;
+    float own[4];
+    if (Kind != AoeCellPlain) {
+        widgetDrawn(Picture, own);
+        for (int i = 0; i < 4; i++) if (Rows.list && fabsf(own[i] - (&Rows.x)[i]) > 0.01f) standInNote("BAD EDGES");
+        float icon[4];
+        widgetDrawn(Icon, icon);
+        if ((memcmp(icon, own, 16) == 0) != (Kind == AoeCellIcons || !Rows.list)) standInNote("BAD ICON");
+    }
     if (look || z != 23 || selected != (c->row == AOE_AT(int32_t, list, 0x400))) standInNote("BAD CELL");
     Drawn_[DrawnCount++] = (Drawn){ list, c->row, c->column, at[0], at[1], at[2], at[3], clip[0], clip[1], clip[2], clip[3] };
 }
 static void cellEntry(void *cell, void *list, const void *look, const float *at, uint32_t z, const float *clip, int selected) {
-    AoeDrawCell(&Rows, cellDraw, cell, list, look, at, z, clip, selected);
+    AoeDrawCell(&Rows, cellDraw, Kind, cell, list, look, at, z, clip, selected);
 }
 static AoePageVec placeOf(void *widget) { return (AoePageVec){ .x = AOE_AT(float, widget, 0x700), .y = AOE_AT(float, widget, 0x704) }; }
 
@@ -324,6 +341,205 @@ static void lists(void) {
     CHECK(!strstr(Notes, "BAD"));
 }
 
+// Cells made of widgets: cut off like the others while the list stands between two rows, and as before after that.
+static void widgets(void) {
+    static void *edges[16], *from[1] = { edges };
+    edges[0x48 / 8] = (void *)listEdges;
+    Picture = block(0x400); Icon = block(0x400);
+    void **icons = calloc(2, sizeof(void *));
+    icons[0] = Icon;
+    screen(0x4a21f40, true, 3200, 2400);
+    memset(Shown, 0, sizeof(Shown));
+    uint8_t *a = list(Page_, 800, 500, 1000, 900, 100, 72, 1, false);
+    Cell **cells = AOE_AT(Cell **, a, 0x710);
+    for (int i = 0; i < 100; i++) for (int c = 0; c < Columns; c++) {
+        Cell *old = &cells[i][c];
+        uint8_t *wide = block(0x80);
+        memcpy(wide, old, sizeof(void *));
+        AOE_AT(void *, wide, 0x18) = Picture;
+        AOE_AT(void *, wide, 0x20) = icons; AOE_AT(void *, wide, 0x28) = icons + 1;
+        AOE_AT(int, wide, offsetof(Cell, row)) = i; AOE_AT(int, wide, offsetof(Cell, column)) = c;
+        *old = *(Cell *)wide;
+    }
+    Shown[0] = a;
+    for (Kind = AoeCellWidget; Kind <= AoeCellIcons; Kind++) {
+        AOE_AT(void *, Picture, 0xe0) = AOE_AT(void *, Icon, 0xe0) = from;
+        Notes[0] = 0;
+        frames(2);
+        act(AoeActTouch, 1000, 1200, AoeZoneMenu); frames(2);
+        for (int i = 1; i <= 10; i++) { act(AoeActSlide, 1000, 1200 - 13 * i, 0); frame(); }
+        CHECK(STANDS(a) != floor(STANDS(a)));
+        CHECK(AOE_AT(void *, Picture, 0xe0) == from && AOE_AT(void *, Icon, 0xe0) == from);
+        act(AoeActRelease, 1000, 1070, 0); frames(120);
+        CHECK(!strstr(Notes, "BAD"));
+    }
+    Kind = AoeCellPlain;
+    // The options' own drop-down lists get rows for a finger, and grow no further than ten of them.
+    screen(0x4a26ba8, true, 3200, 2400);
+    uint8_t *few = list(Page_, 800, 500, 700, 142, 3, 40, 1, false), *many = list(Page_, 800, 500, 700, 478, 30, 40, 1, false);
+    uint8_t *fixed = list(Page_, 800, 500, 700, 478, 30, 40, 1, false);
+    uint8_t *made[] = { few, many };
+    for (int i = 0; i < 2; i++) {
+        AOE_AT(uint8_t, made[i], 0x394) = 1;
+        AOE_AT(uint8_t *, made[i], 0x468) = block(200);
+        AOE_AT(uint8_t *, made[i], 0x470) = AOE_AT(uint8_t *, made[i], 0x468) + 4 * (i ? 30 : 3);
+    }
+    Shown[0] = few; Shown[1] = many; Shown[2] = fixed;
+    frames(2);
+    CHECK(AOE_AT(float, few, 0x3e8) == 72 && AOE_AT(float, few, 0x3d4) == 3 * 74 + 16 && AOE_AT(int32_t, few, 0x3fc) == 3);
+    CHECK(AOE_AT(float, many, 0x3e8) == 72 && AOE_AT(float, many, 0x3d4) == 756 && AOE_AT(float, many, 0x44) == 756 && AOE_AT(int32_t, many, 0x3fc) == 10);
+    CHECK(AOE_AT(float, fixed, 0x3e8) == 40);
+    memset(Shown, 0, sizeof(Shown));
+}
+
+// --- Sliders, text fields and the tech tree ---
+
+static uint8_t *Slider, *Field, *Tree;
+static void sliderDraw(float value) {
+    AOE_AT(float, Slider, 0x3d8) = 2027; AOE_AT(float, Slider, 0x3dc) = 520;
+    AOE_AT(float, Slider, 0x3e0) = 646; AOE_AT(float, Slider, 0x3e4) = 15;
+    AOE_AT(float, Slider, 0x408) = 2027 + 646 * value - 18; AOE_AT(float, Slider, 0x410) = 36;
+    AoeNoteSlider(&Pages, Slider, Now);
+}
+static bool sees(const char *f, double x, double y) {
+    char line[64];
+    snprintf(line, sizeof(line), f, (int)lrint(x), (int)lrint(y));
+    return strstr(Notes, line) != NULL;
+}
+
+static void sliders(void) {
+    static void *methods[16];
+    methods[0x58 / 8] = (void *)placeOf;
+    screen(0x4a26ba8, true, 3200, 2400);
+    AOE_AT(int32_t, Page_, 0x108) = 5;
+    Slider = block(0x800);
+    AOE_AT(void *, Slider, 0) = methods;
+    AOE_AT(void *, Slider, 0xd0) = Page_;
+    sliderDraw(0.5);
+    double line = py(527.5), knob = px(2350);
+    // Taken a little below its knob: the finger lands on the knob, which moves as far as the finger does.
+    Notes[0] = 0;
+    act(AoeActTouch, 2370, 555, AoeZoneMenu); frames(2);
+    CHECK(sees("panel at %d,%d", knob, line) && !strstr(Notes, "down"));
+    act(AoeActSlide, 2400, 560, 0); frame();
+    CHECK(sees("panel down %d,%d", knob, line) && sees("panel at %d,%d", knob + px(2400) - px(2370), line));
+    sliderDraw(0.55);
+    act(AoeActSlide, 2500, 700, 0); frame();                    // wherever the finger goes up or down
+    CHECK(sees("panel at %d,%d", knob + px(2500) - px(2370), line));
+    act(AoeActRelease, 2500, 700, 0); frames(3);
+    CHECK(sees("panel up %d,%d", knob + px(2500) - px(2370), line) && !strstr(Notes, "wheel"));
+    // Away from the knob it takes a tap where it is, on its line.
+    sliderDraw(0.5);
+    Notes[0] = 0;
+    act(AoeActTouch, 2100, 500, AoeZoneMenu); frame();
+    act(AoeActRelease, 2100, 500, 0); frames(3);
+    CHECK(sees("panel down %d,%d", px(2100), line) && sees("panel up %d,%d", px(2100), line));
+    // Further away it is not meant, nor when it is not there any more.
+    sliderDraw(0.5);
+    Notes[0] = 0;
+    act(AoeActTouch, 2350, 620, AoeZoneMenu); frames(2);
+    CHECK(sees("panel at %d,%d", px(2350), py(620)));
+    act(AoeActLetGo, 2350, 620, 0); frames(40);
+    Notes[0] = 0;
+    act(AoeActTouch, 2350, 540, AoeZoneMenu); frames(2);
+    CHECK(sees("panel at %d,%d", px(2350), py(540)) && !Ui.slider);
+    act(AoeActLetGo, 2350, 540, 0); frames(2);
+    AOE_AT(uint64_t, Slider, 0x2e0) = 4;                        // greyed out
+    sliderDraw(0.5);
+    AoePageSlider s;
+    CHECK(!AoePageSliderAt(&Pages, px(2350) / PxW, line / PxH, PxW / PxH, Now, &s));
+}
+
+static void fields(void) {
+    static void *methods[16];
+    methods[0x58 / 8] = (void *)placeOf;
+    AoePageField f;
+    screen(0x4a28ce8, true, 3200, 2400);                        // saving a game, a whole screen
+    Field = block(0x800);
+    AOE_AT(void *, Field, 0) = methods;
+    AOE_AT(void *, Field, 0xd0) = Page_;
+    AOE_AT(float, Field, 0x700) = 600; AOE_AT(float, Field, 0x704) = 500; AOE_AT(float, Field, 0x40) = 900; AOE_AT(float, Field, 0x44) = 80;
+    AoeNoteField(&G, &Pages, Field, Now);
+    CHECK(!AoePageFieldNow(&Pages, Now, &f));                   // nobody writes in it
+    AOE_AT(uint64_t, Field, 0x2e0) = 0x90;
+    AoeNoteField(&G, &Pages, Field, Now);
+    CHECK(AoePageFieldNow(&Pages, Now, &f) && f.waits && near_(f.x * PxW, px(600), 0.1) && near_(f.y * PxH, py(500), 0.1));
+    CHECK(near_((f.x + f.w) * PxW, px(1500), 0.1) && near_((f.y + f.h) * PxH, py(580), 0.1));
+    CHECK(!AoePageFieldNow(&Pages, Now + 0.3, &f));
+    AOE_AT(int32_t, Page_, 0x108) = 2;                          // the screen is not there yet
+    Now += 1;
+    AoeNoteField(&G, &Pages, Field, Now);
+    CHECK(!AoePageFieldNow(&Pages, Now, &f));
+    screen(0x4a16068, true, 3200, 2400);                        // the player's name, a dialog
+    CHECK(pageAspect(Page_) == 2 && pageScale(Page_) == 1.5);
+    AOE_AT(int32_t, Page_, 0x108) = 5;
+    AoeNoteField(&G, &Pages, Field, Now);
+    CHECK(AoePageFieldNow(&Pages, Now, &f) && !f.waits);
+}
+
+// The tree is 9000 units wide and starts beside a panel of 1560.
+static uint8_t *TreeBar;
+static void *treeWidget(void *page, const char *name) { return page == Page_ && !strcmp(name, "ScrollBar") ? TreeBar : NULL; }
+static double treeAt(void) {        // px from its beginning, as the game works it out
+    float v = AOE_AT(float, TreeBar, 0x3d4);
+    return ((1560 + 100) * (1 - v) + v * (3840 - 9000) - 1660) * -preScale(Page_).x;
+}
+static void treeFrame(void) {
+    frame();
+    AoeMoveTree(&G, &Pages, Page_, Now + 0.004);
+    AOE_AT(float, TreeBar, 0x3d4) -= 0.005f * (float)AOE_AT(int32_t, Page_, 0x488);
+}
+static void tree(void) {
+    static void *methods[16];
+    methods[0x58 / 8] = (void *)placeOf;
+    screen(0x4a2a2f8, false, 3200, 2400);
+    AOE_AT(int32_t, Page_, 0x108) = 5;
+    AOE_AT(float, Page_, 0x138) = 0; AOE_AT(float, Page_, 0x140) = 3200; AOE_AT(float, Page_, 0x144) = 1800;
+    AOE_AT(int32_t, Base, AoeAtTreeWidth) = 9000;
+    Tree = block(0x800); TreeBar = block(0x800);
+    AOE_AT(void *, TreeBar, 0) = methods;
+    AOE_AT(float, TreeBar, 0x704) = 2020;
+    AOE_AT(void *, Page_, 0x330) = Tree;
+    AOE_AT(float, Tree, 0x380) = 1560;
+    G.findWidget = treeWidget;
+    memset(Shown, 0, sizeof(Shown));
+    Notes[0] = 0;
+    for (int i = 0; i < 2; i++) treeFrame();
+    // Follows the finger, and glides on like a list.
+    act(AoeActTouch, 3000, 1000, AoeZoneMenu); treeFrame();
+    for (int i = 1; i <= 30; i++) { act(AoeActSlide, 3000 - 20 * i, 1000 + 2 * i, 0); treeFrame(); }
+    CHECK(near_(treeAt(), px(600) - px(20), 1.5) && !strstr(Notes, "down"));
+    act(AoeActRelease, 2400, 1060, 0); treeFrame();
+    double was = treeAt();
+    for (int i = 0; i < 20; i++) treeFrame();
+    CHECK(treeAt() > was + 200);
+    for (int i = 0; i < 300; i++) treeFrame();
+    CHECK(Pages.state == AoeRowsRest);
+    // Its scroll bar moves it as before, and the panel beside it is not part of it.
+    AOE_AT(float, TreeBar, 0x3d4) = 0.25f;
+    treeFrame();
+    CHECK(AOE_AT(float, TreeBar, 0x3d4) == 0.25f);
+    AoePageList found;
+    CHECK(!AoePageListAt(&Pages, px(1000) / PxW, 0.5, Now, &found) && !AoePageListAt(&Pages, px(2700) / PxW, py(2040) / PxH, Now, &found));
+    // A list the match draws behind it does not take the finger.
+    Shown[0] = list(Page_, 1800, 400, 1500, 900, 100, 72, 1, false);
+    treeFrame();
+    CHECK(AoePageListAt(&Pages, px(2000) / PxW, py(600) / PxH, Now, &found) && found.across);
+    Shown[0] = NULL;
+    // A touch at the edge does not make it scroll, as a mouse there does.
+    act(AoeActTouch, 3830, 1000, AoeZoneMenu); treeFrame();
+    CHECK(Pages.edge);
+    AOE_AT(int32_t, Page_, 0x488) = -1;
+    treeFrame();
+    CHECK(AOE_AT(float, TreeBar, 0x3d4) == 0.25f);
+    act(AoeActLetGo, 3830, 1000, 0); treeFrame();
+    // Away, the pointer is at neither edge.
+    act(AoeActTouch, 2500, 1000, AoeZoneMenu); treeFrame();
+    CHECK(!Pages.edge);
+    act(AoeActLetGo, 2500, 1000, 0); treeFrame();
+    CHECK(!Pages.edge);
+}
+
 int main(void) {
     PxW = 3200; PxH = 2400; Scale = 1;
     buildGame(calloc(1, 0x5b00000));
@@ -333,6 +549,10 @@ int main(void) {
     Ui.pages = &Pages;
     size();
     lists();
+    widgets();
+    sliders();
+    fields();
+    tree();
     if (!Failed) puts("OK");
     return Failed != 0;
 }

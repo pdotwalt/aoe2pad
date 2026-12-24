@@ -102,6 +102,11 @@ void AoeUIKitParkPointer(void) {
     @synchronized(AoePointer) { AoePointer.position = AoeParkedPointer; AoePointer.parked = YES; }
 }
 
+BOOL AoeUIKitPointerParked(void) {
+    if (!AoePointer) return YES;
+    @synchronized(AoePointer) { return AoePointer.parked; }
+}
+
 // The game moves the pointer itself, to keep it inside its window. Not while there is none.
 void AoeUIKitWarpPointer(CGPoint point) {
     if (!AoePointer) return;

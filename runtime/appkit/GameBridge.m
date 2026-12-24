@@ -10,6 +10,8 @@
 
 NSString *const AoeGameStateDidChange = @"AoeGameStateDidChange";
 NSString *const AoeTextFocusDidChange = @"AoeTextFocusDidChange";
+NSString *const AoeTextFocusWaits = @"AoeTextFocusWaits";
+extern BOOL AoeUIKitPointerParked(void);
 static NSString *const AoePrefBridgeOff = @"Aoe2PadTouchBridgeOff";
 
 static AoeGame Game;
@@ -28,6 +30,7 @@ static AoePanelScale Panels;
 // Shared with the thread of the older screens, which has a lock for it:
 static AoePageLists Pages = { .lock = PTHREAD_MUTEX_INITIALIZER };
 static AoeRowDraw Rows;                             // only on that thread
+static bool PagesOn;                                // its lists, sliders and fields report to us
 static double MenuFrameAt;
 static void (*MenuUpdate)(void *interface, float seconds);
 
@@ -127,6 +130,38 @@ static void AoeCheckList(void) {
     AoeReport(s);
 }
 
+// What the first slides did. Remote test builds show it, elsewhere it only goes to the log.
+static void AoeNoteSlide(void) {
+    static AoeUiState was;
+    static int left = 40;
+    static const char *const did[] = { "ended", "touch", "press", "list", "older list", "steps" };
+    if (Ui.state != was && Ui.state >= AoeUiPressed && !Ui.lift && left > 0) {
+        left--;
+        char s[200];
+        int n = snprintf(s, sizeof(s), "slide at %.3f,%.3f: %s%s", Ui.start.x / Ui.w, Ui.start.y / Ui.h, Ui.slider ? "slider, " : "", did[Ui.state]);
+        if (Ui.state == AoeUiRows) snprintf(s + n, sizeof(s) - (size_t)n, " %d of %d at %.2f,%.2f %.2fx%.2f z %u", Ui.rows.shown, Ui.rows.rows,
+                                            Ui.rows.x, Ui.rows.y, Ui.rows.w, Ui.rows.h, Ui.rows.z);
+        AoeReport(s);
+    }
+    was = Ui.state;
+}
+
+// Text fields: those of the menus tell us (AoeTextFocusChanged), one of an older screen is looked up.
+static atomic_bool MenuField;
+static void AoeTellField(double now) {
+    static bool menu, old;
+    static AoePageField told;
+    AoePageField f = { 0 };
+    bool m = atomic_load(&MenuField), o = PagesOn && AoePageFieldNow(&Pages, now, &f);
+    if (m == menu && o == old && (!o || f.field == told.field)) return;
+    menu = m; old = o; told = f;
+    id what = o ? [NSValue valueWithCGRect:CGRectMake(f.x, f.y, f.w, f.h)] : m ? @YES : nil;
+    NSDictionary *more = o && f.waits ? @{ AoeTextFocusWaits: @YES } : nil;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSNotificationCenter.defaultCenter postNotificationName:AoeTextFocusDidChange object:what userInfo:more];
+    });
+}
+
 static void AoeRunMenus(double now) {
     static AoeActs acts;
     os_unfair_lock_lock(&Lock);
@@ -136,6 +171,8 @@ static void AoeRunMenus(double now) {
     AoeTrialTick(acts.n ? AoeTrialMenus : 0, now);
     AoeCheckList();                 // before this frame moves it on
     AoeUiFrame(&Game, &Ui, &acts, now);
+    AoeNoteSlide();
+    AoeTellField(now);
 }
 
 void AoeBridgeMenuFrame(void *interface, float seconds) {
@@ -157,6 +194,7 @@ uint64_t AoeBridgeFrame(void *view) {
     in = Input;
     Input.acts.n = 0;
     os_unfair_lock_unlock(&Lock);
+    in.pointing = !AoeUIKitPointerParked();
     if (AoeBaseGame(&Game) && AoeProgramMode(AoeBaseGame(&Game)) == 1) AoeTrialTick(AoeTrialMatch, now);
     if (now - MenuFrameAt > 0.25) {     // the interface is not updated on its own
         AoeSizePanels();
@@ -171,21 +209,30 @@ uint64_t AoeBridgeFrame(void *view) {
 static int AoeBridgePageAspect(void *page) { return AoePageAspectOf(&Game, page); }
 static float AoeBridgePageScale(void *page) { return (float)AoePageZoomOf(&Game, page); }
 static void AoeBridgeDrawList(void *list, uint32_t z) { AoeDrawList(&Game, &Pages, &Rows, list, z, CACurrentMediaTime()); }
-#define AOE_CELL(name, at) \
-    void name(void *cell, void *list, const void *look, const float *where, uint32_t z, const float *clip, int selected) { \
-        AoeDrawCell(&Rows, (AoeCellDraw)(void *)(Game.base + (at)), cell, list, look, where, z, clip, selected); \
-    }
-static AOE_CELL(AoeBridgeDrawCell, AoeFnCellDraw)
-static AOE_CELL(AoeBridgeDrawCellWidget, AoeFnCellWidget)
-static AOE_CELL(AoeBridgeDrawCellIcons, AoeFnCellIcons)
-
-static void AoeTextFocusChanged(void *before, void *now) {
-    (void)before;
-    id on = now ? @YES : nil;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [NSNotificationCenter.defaultCenter postNotificationName:AoeTextFocusDidChange object:on];
-    });
+static void (*SliderDraw)(void *slider, uint32_t z);
+static void AoeBridgeDrawSlider(void *slider, uint32_t z) {
+    SliderDraw(slider, z);
+    AoeNoteSlider(&Pages, slider, CACurrentMediaTime());
 }
+static void (*FieldUpdate)(void *field, uint64_t ms);
+static void AoeBridgeFieldUpdate(void *field, uint64_t ms) {
+    FieldUpdate(field, ms);
+    AoeNoteField(&Game, &Pages, field, CACurrentMediaTime());
+}
+static void (*TreeUpdate)(void *page, uint64_t ms);
+static void AoeBridgeTreeUpdate(void *page, uint64_t ms) {
+    AoeMoveTree(&Game, &Pages, page, CACurrentMediaTime());
+    TreeUpdate(page, ms);
+}
+#define AOE_CELL(name, at, kind) \
+    void name(void *cell, void *list, const void *look, const float *where, uint32_t z, const float *clip, int selected) { \
+        AoeDrawCell(&Rows, (AoeCellDraw)(void *)(Game.base + (at)), kind, cell, list, look, where, z, clip, selected); \
+    }
+static AOE_CELL(AoeBridgeDrawCell, AoeFnCellDraw, AoeCellPlain)
+static AOE_CELL(AoeBridgeDrawCellWidget, AoeFnCellWidget, AoeCellWidget)
+static AOE_CELL(AoeBridgeDrawCellIcons, AoeFnCellIcons, AoeCellIcons)
+
+static void AoeTextFocusChanged(void *before, void *now) { (void)before; atomic_store(&MenuField, now != NULL); }
 
 static int AoeKeyAsked(int key) { return AoeUiKey(&Game, &Ui, key); }
 
@@ -225,14 +272,28 @@ static void AoeAttachPages(uint8_t *b) {
         if (AoeReplaceEntry(b, at + AoeAtPageAspect, b + AoeFnPageAspect, (void *)AoeBridgePageAspect)) screens++;
         else AoeReplaceEntry(b, at + AoeAtPageScale, (void *)AoeBridgePageScale, b + AoeFnPageScale);
     }
+    for (int i = 0; i < AoeGameDialogCount; i++) {
+        size_t at = AoeGameDialogs[i].methods;
+        all++;
+        if (!AoeReplaceEntry(b, at + AoeAtPageScale, b + AoeFnPageScale, (void *)AoeBridgePageScale)) continue;
+        if (AoeGameDialogs[i].keeps || AoeReplaceEntry(b, at + AoeAtPageAspect, b + AoeFnPageAspect, (void *)AoeBridgePageAspect)) screens++;
+        else AoeReplaceEntry(b, at + AoeAtPageScale, (void *)AoeBridgePageScale, b + AoeFnPageScale);
+    }
     enum { Kinds = sizeof(AoeAtCellDraw) / sizeof(*AoeAtCellDraw) };
     for (int i = 0; i < Kinds; i++) cells += AoeReplaceEntry(b, AoeAtCellDraw[i], b + AoeFnCellDraw, (void *)AoeBridgeDrawCell);
     cells += AoeReplaceEntry(b, AoeAtCellWidget, b + AoeFnCellWidget, (void *)AoeBridgeDrawCellWidget);
     cells += AoeReplaceEntry(b, AoeAtCellIcons, b + AoeFnCellIcons, (void *)AoeBridgeDrawCellIcons);
     // A list may only stop between two rows if all of its cells know about it.
     bool lists = cells == Kinds + 2 && AoeReplaceEntry(b, AoeAtListDraw, b + AoeFnListDraw, (void *)AoeBridgeDrawList);
-    if (lists) Ui.pages = &Pages;
-    AOE_LOG("touch bridge: %d of %d older screens, lists %s", screens, all, lists ? "on" : "off");
+    SliderDraw = (void (*)(void *, uint32_t))(void *)(b + AoeFnSliderDraw);
+    FieldUpdate = (void (*)(void *, uint64_t))(void *)(b + AoeFnFieldUpdate);
+    TreeUpdate = (void (*)(void *, uint64_t))(void *)(b + AoeFnTreeUpdate);
+    int more = AoeReplaceEntry(b, AoeAtSliderDraw, b + AoeFnSliderDraw, (void *)AoeBridgeDrawSlider) +
+               AoeReplaceEntry(b, AoeAtFieldUpdate, b + AoeFnFieldUpdate, (void *)AoeBridgeFieldUpdate) +
+               AoeReplaceEntry(b, AoeAtTreeUpdate, b + AoeFnTreeUpdate, (void *)AoeBridgeTreeUpdate);
+    PagesOn = true;
+    Ui.pages = &Pages;
+    AOE_LOG("touch bridge: %d of %d older screens, lists %s, %d of 3 others", screens, all, lists ? "on" : "off", more);
 }
 
 void AoeBridgeAttach(const AoeGame *game) {
@@ -309,7 +370,10 @@ AoeGameState AoeBridgeState(void) {
 }
 
 #define AOE_INPUT(change) do { os_unfair_lock_lock(&Lock); change; os_unfair_lock_unlock(&Lock); } while (0)
-void AoeBridgeSetTouch(BOOL touch) { AOE_INPUT(Input.touch = touch); }
+void AoeBridgeSetTouch(BOOL touch) {
+    AOE_INPUT(Input.touch = touch);
+    if (!touch) __atomic_store_n(&Pages.edge, false, __ATOMIC_RELEASE);
+}
 void AoeBridgeCamera(AoeCamInput input) { AOE_INPUT(Input.cam = input); }
 void AoeBridgeAct(AoeActKind kind, AoeVec at, int count, int modifiers) {
     AoeAct a = { kind, count, modifiers, at, CACurrentMediaTime() };
