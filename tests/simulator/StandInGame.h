@@ -137,7 +137,8 @@ static void gMenu(void *s) { (void)s; note("game menu"); }
 // Menu, in points: a list of 2000 at 100..400 x 200..600 with a scroll bar at 380..400, a list that
 // counts in entries at 450..600 x 200..600, a list to the side at 100..400 x 650..750 that is drawn
 // at twice its size, a slider at 700..1000 x 300..340, buttons everywhere else.
-static struct { double x, y; bool pressed, panelPressed; int panelTakes, menuTakes; } Ui_;
+// Like the real controls, they ask whether the button is down before they take a press.
+static struct { double x, y; bool pressed, armed, panelPressed; int panelTakes, menuTakes; } Ui_;
 static uint8_t *List_, *Entries_, *Side_, *Bar_, *Slider_, *Leaf_[4];
 static int ListType, RangeType;
 static int32_t Counts[3][2];
@@ -155,22 +156,28 @@ static void gPanelInput(void *p, const AoeWidgetInput *in) {
     Ui_.panelPressed = in->left;
 }
 static void *gWindows(void) { return &Ui_; }
+static int gKey(int key) { (void)key; return 0; }       // no mouse and no keyboard
+static bool buttonDown(void) {
+    int (*asked)(int) = AOE_AT(void *, Base, AoeAtKeyQuery);
+    return ((asked ? asked : gKey)(1) >> 15) & 1;
+}
 static int gPoint(void *w, int x, int y) {
     (void)w;
     bool moved = Ui_.x != x / Scale || Ui_.y != y / Scale;
     Ui_.x = x / Scale; Ui_.y = y / Scale;
-    if (Ui_.pressed && moved) note("menu drag %d,%d", pt(x), pt(y));
+    if (Ui_.pressed && moved) note("menu drag %d,%d%s", pt(x), pt(y), buttonDown() ? "" : " UNSEEN");
     return 1;
 }
 static int gPress(void *w, int button, int x, int y, bool touch, void *m) {
     (void)w; (void)m;
     note("menu down %d,%d%s", pt(x), pt(y), button || touch ? " BAD BUTTON" : "");
     Ui_.pressed = true;
+    Ui_.armed = buttonDown();
     return 1;
 }
 static int gRelease(void *w, int button, int x, int y, void *m) {
     (void)w; (void)m;
-    note("menu up %d,%d%s", pt(x), pt(y), button ? " BAD BUTTON" : "");
+    note("menu up %d,%d%s", pt(x), pt(y), button ? " BAD BUTTON" : !Ui_.armed ? " WITHOUT A CLICK" : buttonDown() ? " STILL DOWN" : "");
     Ui_.pressed = false;
     return 1;
 }
@@ -303,6 +310,6 @@ static AoeGame standInGame(void) {
         .allBuildings = gAllOf, .groupKey = gGroup, .gameMenu = gMenu, .takesInput = gTakes, .panels = gPanels,
         .panelInput = gPanelInput, .windows = gWindows, .pointAt = gPoint, .press = gPress, .release = gRelease, .wheel = gWheel,
         .leave = gLeave, .dropPress = gDrop, .pointer = gWindows, .under = gUnder, .pointIn = gPointIn, .visualOf = gVisual,
-        .parentOf = gParent, .listType = gListType, .rangeType = gRangeType, .scrollTo = gScrollTo, .freeCounts = gFree,
+        .parentOf = gParent, .listType = gListType, .rangeType = gRangeType, .scrollTo = gScrollTo, .freeCounts = gFree, .keyState = gKey,
     };
 }

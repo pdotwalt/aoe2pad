@@ -27,6 +27,7 @@ static AoeUi Ui;
 static double Now = 100;
 static const double W = 1376, H = 1032;
 
+static int keyAsked(int key) { return AoeUiKey(&G, &Ui, key); }
 static void frames(int n) {
     for (int i = 0; i < n; i++) {
         Now += 1 / 60.0;
@@ -250,6 +251,18 @@ static void menus(void) {
     act(AoeActUnhover, 900, 700, 0, 0); frames(1);
     CHECK(Ui_.x < 0);
 
+    // What the controls are told when they ask for the button and for Shift
+    fresh(NULL, 0);
+    CHECK(keyAsked(1) == 0 && keyAsked(0x10) == 0);
+    act(AoeActTouch, 900, 700, AoeZoneMenu, AoeShift); frames(1);
+    CHECK(keyAsked(1) == 0 && keyAsked(0x10) == -0x8000);
+    act(AoeActRelease, 900, 700, 0, AoeShift); frames(1);
+    CHECK(keyAsked(1) == -0x8000 && keyAsked(0x11) == 0);
+    frames(1); SEES("menu up 900,700"); NOT("WITHOUT");
+    CHECK(keyAsked(1) == 0 && keyAsked(0x10) == 0);
+    touchAt(900, 700, AoeZoneMenu); frames(20); CHECK(keyAsked(1) == -0x8000);
+    act(AoeActLetGo, 900, 700, 0, 0); frames(1); CHECK(keyAsked(1) == 0);
+
     // A video is skipped, and what is behind it is not pressed.
     fresh(NULL, 0);
     AOE_AT(void *, Program, 0) = Base + AoeAtMovie;
@@ -294,6 +307,7 @@ int main(void) {
     Scale = 2; PxW = W * Scale; PxH = H * Scale;
     buildGame(calloc(1, 0x5b00000));
     G = standInGame();
+    AOE_AT(void *, Base, AoeAtKeyQuery) = (void *)keyAsked;
     In.touch = true;
     map();
     menus();

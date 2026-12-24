@@ -150,6 +150,8 @@ static void AoeTextFocusChanged(void *before, void *now) {
     });
 }
 
+static int AoeKeyAsked(int key) { return AoeUiKey(&Game, &Ui, key); }
+
 // --- Installing ---
 
 static bool AoeIsKnownBuild(const struct mach_header_64 *h) {
@@ -180,6 +182,7 @@ void AoeBridgeAttach(const AoeGame *game) {
     memset(&Camera, 0, sizeof(Camera));
     memset(&Ui, 0, sizeof(Ui));
     Hand = AoeHandFree;
+    AOE_AT(void *, Game.base, AoeAtKeyQuery) = (void *)AoeKeyAsked;
     atomic_store(&Active, true);
 }
 
@@ -208,6 +211,7 @@ void AoeInstallGameBridge(void) {
                 atexit(AoeTrialForgive);
             } else {
                 if (map) AoeReplaceEntry(b, AoeAtViewUpdate, (void *)AoeBridgeFrame, (void *)game.update);
+                AOE_AT(void *, b, AoeAtKeyQuery) = NULL;
                 atomic_store(&Active, false);
                 why = "could not attach";
             }

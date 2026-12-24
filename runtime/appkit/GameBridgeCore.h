@@ -18,6 +18,7 @@
 enum {
     AoeAtBaseGame = 0x5708280, AoeAtScreen = 0x59eeca8, AoeAtEditor = 0x59f0b68, AoeAtSettings = 0x4d38310,
     AoeAtTextFocus = 0x4d09218, AoeAtInterface = 0x5a03850,
+    AoeAtKeyQuery = 0x4d1ee10,              // the interface asks this function, if set, which keys are down
     AoeAtViewUpdate = 0x4a05b50 + 0x60,     // entry of the map view's method table
     AoeAtMenuUpdate = 0x4aa5880,            // entry of the interface's method table
     AoeFnMenuUpdate = 0x3b0f7b8,
@@ -96,7 +97,8 @@ _Static_assert(sizeof(AoeWidgetInput) == 0x48 && offsetof(AoeWidgetInput, w) == 
     F(void *, listType, (void), 0x246d460) \
     F(void *, rangeType, (void), 0x244467c) \
     F(void, scrollTo, (void *list, int what, float offset, void *none), 0x2473598) \
-    F(void, freeCounts, (void *counts, size_t size), 0x2403914)
+    F(void, freeCounts, (void *counts, size_t size), 0x2403914) \
+    F(int, keyState, (int key), 0xc779d0)
 
 #define AOE_FIELD(result, name, args, at) result (*name) args;
 typedef struct { uint8_t *base; AOE_GAME_FUNCTIONS(AOE_FIELD) } AoeGame;

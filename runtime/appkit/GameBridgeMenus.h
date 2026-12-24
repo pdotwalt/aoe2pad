@@ -22,6 +22,7 @@ typedef struct {
     AoeUiState state;
     AoeZone zone;
     bool held, lift;        // looked at after resting; press ends with the next frame
+    bool down;              // the menus believe the finger presses, see AoeUiKey
     int modifiers;
     AoeVec start, at;       // px
     double began, w, h;
@@ -40,7 +41,16 @@ typedef struct {
 
 typedef enum { AoeUiMove, AoeUiDown, AoeUiUp, AoeUiStep, AoeUiLeave, AoeUiDrop } AoeUiSend;
 
-static inline void AoeUiTell(const AoeGame *g, const AoeUi *ui, AoeUiSend what, AoeVec p, int step) {
+// The controls of the menus do not trust the press they are given: they ask whether the button is
+// down now, and without a yes a button lights up but never clicks, and a slider does not move.
+static inline int AoeUiKey(const AoeGame *g, const AoeUi *ui, int key) {
+    enum { Button = 1, Shift = 0x10, Down = -0x8000 };
+    if (key == Button && ui->down) return Down;
+    if (key == Shift && ui->state != AoeUiFree && (ui->modifiers & AoeShift)) return Down;
+    return g->keyState(key);
+}
+
+static inline void AoeUiTell(const AoeGame *g, AoeUi *ui, AoeUiSend what, AoeVec p, int step) {
     void *game = AoeBaseGame(g);
     if (!game) return;
     bool gone = what == AoeUiLeave || what == AoeUiDrop;
@@ -58,15 +68,14 @@ static inline void AoeUiTell(const AoeGame *g, const AoeUi *ui, AoeUiSend what, 
         in.h = (float)ui->h;
         if (panels) g->panelInput(panels, &in);
     }
-    if (!g->takesInput(game, 1) || !AOE_AT(void *, g->base, AoeAtInterface)) return;
-    void *w = g->windows();
-    if (!w) return;
+    void *w = g->takesInput(game, 1) && AOE_AT(void *, g->base, AoeAtInterface) ? g->windows() : NULL;
+    if (!w) { ui->down = false; return; }
     switch (what) {
         case AoeUiMove: g->pointAt(w, x, y); break;
-        case AoeUiDown: g->pointAt(w, x, y); g->press(w, 0, x, y, false, NULL); break;
-        case AoeUiUp: g->pointAt(w, x, y); g->release(w, 0, x, y, NULL); break;
+        case AoeUiDown: g->pointAt(w, x, y); ui->down = true; g->press(w, 0, x, y, false, NULL); break;
+        case AoeUiUp: g->pointAt(w, x, y); ui->down = false; g->release(w, 0, x, y, NULL); break;
         case AoeUiStep: g->wheel(w, step * 120, x, y); break;
-        case AoeUiDrop: g->dropPress(w); g->leave(w); break;
+        case AoeUiDrop: ui->down = false; g->dropPress(w); g->leave(w); break;
         case AoeUiLeave: g->leave(w); break;
     }
 }
