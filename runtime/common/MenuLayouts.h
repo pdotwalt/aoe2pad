@@ -103,6 +103,19 @@ static const AoeLayoutRule AoeLayoutRules[] = {
 
 #undef AOE_LARGER
 
+// Behind some menus the game draws a picture itself, 5120 x 2160 around the middle of the page. Those
+// screens are files in widgetui, all written the same way. The maps of the campaigns are left out:
+// they have places to tap on them.
+#define AOE_PICTURES "widgetui/"
+static const char *const AoePictureScreens[] = {
+    "BrowseModsScreen", "InstalledModsScreen", "LeaderboardScreen", "MyModsScreen", "ScreenCredits", "campaigneditor", "scenariobriefing",
+    "scenarioslideshow", "screenachievements", "screenempirebrowser", "screenempireinspector", "screenempireinvites", "screenhistory",
+    "screenhotkeymenu", "screenloadgame", "screenloadgametransition", "screenloadscenario", "screenloadscenariotransition", "screenmainmenu",
+    "screenmapselection", "screenmultiplayerbrowser", "screenmultiplayerlobbyclient", "screenmultiplayerlobbyhost", "screenmultiplayerlobbyspectator",
+    "screenmultiplayerlobbytransition", "screenmultiplayermatchmaking", "screenoptions", "screenplayerprofileinspector", "screenrestoregame",
+    "screensavegame", "screensavescenario", "screenselectscenario", "screensingleplayercreate",
+};
+
 // Height of the page for a screen, or 0 when the game's own page fits.
 static int AoeLayoutHeight(double width, double height) {
     double w = width > height ? width : height, h = width > height ? height : width;
@@ -128,10 +141,34 @@ static void AoeLayoutValue(const char *name, size_t len, int page, char *out, si
     }
 }
 
+// A screen with every picture as high as the page, to be freed; NULL when there is none, or one that is
+// not written the usual way. Only the picture changes, what lies on it stays where it is.
+static char *AoePictureFor(const char *text, int page) {
+    static const char Width[] = "\"width\": 5120", Height[] = "\"height\": 2160";
+    int pictures = AoeLayoutCount(text, "5120");
+    char *out = pictures ? malloc(strlen(text) + 1) : NULL, *to = out;      // the new numbers are no longer
+    if (!out) return NULL;
+    for (const char *p = text;;) {
+        const char *hit = strstr(p, Width), *h = hit ? hit + sizeof(Width) - 1 : NULL;
+        if (!hit) { strcpy(to, p); break; }
+        size_t gap = strspn(h, ", \t\r\n");
+        if (strncmp(h + gap, Height, sizeof(Height) - 1) != 0) { free(out); return NULL; }
+        memcpy(to, p, (size_t)(hit - p));
+        to += hit - p;
+        to += sprintf(to, "\"width\": %d%.*s\"height\": %d", AoeBackgroundWidth * page / AoePageHeight, (int)gap, h, page);
+        p = h + gap + sizeof(Height) - 1;
+        pictures--;
+    }
+    if (pictures == 0) return out;
+    free(out);
+    return NULL;
+}
+
 // The layout for a page this high, to be freed; NULL when there is nothing to change or the file is
 // not the one the rules were written for.
 static char *AoeLayoutFor(const char *file, const char *original, int page) {
     char *text = NULL;
+    if (strncmp(file, AOE_PICTURES, sizeof(AOE_PICTURES) - 1) == 0) return AoePictureFor(original, page);
     for (size_t i = 0; i < sizeof(AoeLayoutRules) / sizeof(*AoeLayoutRules); i++) {
         const AoeLayoutRule *r = &AoeLayoutRules[i];
         if (strcmp(r->file, file) != 0) continue;
@@ -170,11 +207,14 @@ static char *AoeLayoutFor(const char *file, const char *original, int page) {
     return text;
 }
 
-// The n-th file that has rules, or NULL after the last one.
+// The n-th file that is changed, below resources/_common/wpfg or in widgetui, or NULL after the last one.
 static const char *AoeLayoutFile(size_t n) {
     for (size_t i = 0; i < sizeof(AoeLayoutRules) / sizeof(*AoeLayoutRules); i++) {
         bool first = i == 0 || strcmp(AoeLayoutRules[i].file, AoeLayoutRules[i - 1].file) != 0;
         if (first && n-- == 0) return AoeLayoutRules[i].file;
     }
-    return NULL;
+    static _Thread_local char name[80];
+    if (n >= sizeof(AoePictureScreens) / sizeof(*AoePictureScreens)) return NULL;
+    snprintf(name, sizeof(name), AOE_PICTURES "%s.json", AoePictureScreens[n]);
+    return name;
 }

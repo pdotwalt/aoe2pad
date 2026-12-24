@@ -32,10 +32,22 @@ int main(void) {
     assert(!AoeLayoutFor("screen/screendefaultbackground.xaml", twice, 2880));
     assert(!AoeLayoutFor("screen/other.xaml", Background, 2880));
 
+    // Pictures the game draws itself: every one of them, nothing else of the file.
+    #define PICTURE(w, h) "{\"ViewPort\": {\"width\": 3840, \"height\": 2160},\r\n\"Image\": {\"width\": " w ",\r\n  \"height\": " h ", \"noclip\": true}}"
+    t = AoeLayoutFor("widgetui/screenmainmenu.json", PICTURE("5120", "2160") PICTURE("5120", "2160"), 2880);
+    assert(t && strcmp(t, PICTURE("6826", "2880") PICTURE("6826", "2880")) == 0);
+    free(t);
+    assert(!AoeLayoutFor("widgetui/screenmainmenu.json", PICTURE("5120", "2000"), 2880));
+    assert(!AoeLayoutFor("widgetui/screenmainmenu.json", PICTURE("5120", "2160") "\"x\": 5120", 2880));
+    assert(!AoeLayoutFor("widgetui/screenmainmenu.json", PICTURE("4000", "2160"), 2880));
+
     // Rules of a file are listed together, so that every file is changed once and completely.
     size_t files = 0;
-    for (const char *f; (f = AoeLayoutFile(files)); files++)
+    char f[80];
+    for (const char *name; (name = AoeLayoutFile(files)); files++) {
+        snprintf(f, sizeof(f), "%s", name);
         for (size_t i = 0; i < files; i++) assert(strcmp(AoeLayoutFile(i), f) != 0);
+    }
     assert(files > 1);
 
     char value[32];

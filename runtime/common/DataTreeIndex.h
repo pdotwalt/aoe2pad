@@ -79,12 +79,13 @@ static void AoeTreeUseLayouts(void) {
     if (!dir || !page) return;
     for (size_t n = 0; (file = AoeLayoutFile(n)); n++) {
         char path[PATH_MAX];
-        snprintf(path, sizeof(path), "%s/resources/_common/wpfg/%s", AoeTreeRoot, file);
+        bool picture = strncmp(file, AOE_PICTURES, sizeof(AOE_PICTURES) - 1) == 0;
+        snprintf(path, sizeof(path), "%s/%s%s", AoeTreeRoot, picture ? "" : "resources/_common/wpfg/", file);
         AoeTreeLower(path);
         AoeTreeEntry *e = AoeTreeSlot(path, AoeTreeHash(path));
         FILE *f = e->key && !e->ambiguous ? fopen(e->canonical, "rb") : NULL;
         if (!f) continue;
-        size_t size = 1 << 20;          // the largest one has 200 KB
+        size_t size = 2 << 20;          // the largest one has 1 MB
         char *text = malloc(size);
         size_t len = text ? fread(text, 1, size - 1, f) : 0;
         fclose(f);
