@@ -91,13 +91,30 @@ int main(int argc, char **argv) {
     *strstr(groups, "\"Button9\"") = ' ';
     assert(!AoeLayoutFor("widgetui/commandpanel.json", groups, 2880));
 
-    // The tech tree: the picture around the others covers the screen, they keep their size.
-    #define TREE(high, look) "{\"Name\": \"Background\", \"ViewPort\": {\"height\": 2160}, \"Image\": {\"width\": 17147,\r\n \"height\": " high ", \"noclip\": true}, " \
-        "\"Material\": \"" look "\", \"Name\": \"BackgroundLeft\", \"Image\": {\"height\": 2160}, \"Material\": \"BackgroundMiddleTechTree\"}"
-    t = AoeLayoutFor("widgetui/screentechtree.json", TREE("2160", "None") LISTS("50", "300", "300"), 2880);
-    assert(t && strcmp(t, TREE("2880", "DefaultBackground") LISTS("72", "394", "394")) == 0);
+    // The tech tree: its strip and the panel beside it reach the edges of the screen in three parts each.
+    #define SPOT(x, y, w) "\"xorigin\": " x ", \"yorigin\": " y ",\n \"width\": " w ", \"height\": 2160"
+    #define PIECE(name, look, port, image) "{\"Widget\": {\"Name\": \"" name "\", \"ViewPort\": {" port "}, \"Image\": {" image "}, \"StateMaterials\": {\"StateNormal\": {\n\"Material\": \"" look "\"}}"
+    #define TREE(middle) "{\"Name\": \"ScreenTechTree\", \"Widgets\": [{\"Widget\": {\"Name\": \"Background\", \"Image\": {" SPOT("773.5", "1080", "17147") "}, \"Material\": \"None\", \"ChildWidgets\": [" \
+        PIECE("BackgroundLeft", "BackgroundLeftTechTree", "", SPOT("281", "1080", "2240")) "}}, " PIECE("BackgroundRight", "BackgroundRightTechTree", "", SPOT("14600", "1080", "2240")) "}}, " \
+        PIECE("BackgroundMiddle", "BackgroundMiddleTechTree", "", SPOT("1400", "1080", middle)) "}}]}}, " LISTS("50", "300", "300") \
+        PIECE("BackgroundLeft", "BackgroundLeftTechTree", SPOT("-820", "0", "2510"), SPOT("0", "0", "2240")) "}}, " \
+        PIECE("DisplayBox", "TechTreePanel", SPOT("100", "0", "1612"), "") ", \"ChildWidgets\": [{\"Widget\": {\"Name\": \"}\"}}]}}, " PIECE("CivIcon", "TechTreePanel", "", "") "}}]}"
+    t = AoeLayoutFor("widgetui/screentechtree.json", TREE("13200"), 2880);
+    assert(t && AoeLayoutCount(t, "\"Widget\": ") == 1 + 5 * 3 + 3 && AoeLayoutCount(t, "TechTreePanel") == 4 && AoeLayoutCount(t, "\"BlockFocus\": true") == 3);
+    assert(AoeLayoutCount(t, "{") == AoeLayoutCount(t, "}") - 1 && strstr(t, "\"Name\": \"Background\"") && strstr(t, LISTS("72", "394", "394")));
+    assert(strstr(t, "\"BackgroundMiddleAbove\", \"ViewPort\": {\"xorigin\": 1400, \"yorigin\": -360, \"width\": 13200, \"height\": 840, \"alignment\": \"TopLeft\"}, "
+                     "\"Image\": {\"xorigin\": 0, \"yorigin\": 0, \"width\": 13200, \"height\": 3780, \"alignment\": \"TopLeft\"}, \"Wrap\": {\"width\": 1200, \"height\": 0}, "));
+    assert(strstr(t, "\"BackgroundLeft\", \"ViewPort\": {\"xorigin\": -820, \"yorigin\": 480, \"width\": 2510, \"height\": 1080, \"alignment\": \"TopLeft\"}, "
+                     "\"Image\": {\"xorigin\": 0, \"yorigin\": -480, \"width\": 2240, \"height\": 2160, "));
+    assert(strstr(t, "\"DisplayPictureBelow\", \"ViewPort\": {\"xorigin\": 100, \"yorigin\": 1560, \"width\": 1612, \"height\": 960, \"alignment\": \"TopLeft\"}, "
+                     "\"Image\": {\"xorigin\": 0, \"yorigin\": -2496, \"width\": 1612, \"height\": 3456, "));
+    const char *box = strstr(t, "\"DisplayBox\"");
+    assert(box && strstr(box, "\"Material\": \"None\"}}, \"ChildWidgets\": [{\"Widget\": {\"Name\": \"}\"}}]}}, {\"Widget\": {\"Name\": \"CivIcon\""));
     free(t);
-    assert(!AoeLayoutFor("widgetui/screentechtree.json", TREE("2160", "Other"), 2880) && !AoeLayoutFor("widgetui/screentechtree.json", TREE("2000", "None"), 2880));
+    // Written another way, only its lists change.
+    t = AoeLayoutFor("widgetui/screentechtree.json", TREE("13000"), 2880);
+    assert(t && AoeLayoutCount(t, "\"Widget\": ") == 8 && !strstr(t, "Above") && strstr(t, LISTS("72", "394", "394")));
+    free(t);
     assert(!AoeLayoutFor("widgetui/other.json", PICTURE("5120", "2160"), 2880));
     assert(AoePageZoom(1440, 2880) > 1.333 && AoePageZoom(1440, 2880) < 1.334 && AoePageZoom(1440, 2647) < 1.23);
     // Dialogs: as much as the screen has room for

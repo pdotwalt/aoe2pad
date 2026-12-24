@@ -222,17 +222,84 @@ static char *AoeTallerRows(const char *text) {
     return NULL;
 }
 
-// The tech tree is a strip of 2160 units. Above and below, where a squarer screen shows nothing, the picture
-// behind the other screens fills it: the widget around its three pictures has none of its own.
+// The tech tree is a strip of parchment, 2160 units high, and the panel at its left another. On a squarer
+// screen both reach its edges: their uppermost and lowest parts, up to the joints, are drawn that much
+// longer. The ages in the middle stay in line with the buildings and units on them.
+typedef struct { const char *name, *was, *material, *piece, *more; int x, width, reach; } AoeTreePicture;
+static const AoeTreePicture AoeTreePictures[] = {
+    { "BackgroundLeft", "\"xorigin\": 281, \"yorigin\": 1080, \"width\": 2240, \"height\": 2160", "BackgroundLeftTechTree", "BackgroundLeft", "", -839, 2240, 2240 },
+    { "BackgroundRight", "\"xorigin\": 14600, \"yorigin\": 1080, \"width\": 2240, \"height\": 2160", "BackgroundRightTechTree", "BackgroundRight", "", 14600, 2240, 2240 },
+    { "BackgroundMiddle", "\"xorigin\": 1400, \"yorigin\": 1080, \"width\": 13200, \"height\": 2160", "BackgroundMiddleTechTree", "BackgroundMiddle",
+      ", \"Wrap\": {\"width\": 1200, \"height\": 0}", 1400, 13200, 13200 },
+    { "BackgroundLeft", "\"xorigin\": -820, \"yorigin\": 0, \"width\": 2510, \"height\": 2160", "BackgroundLeftTechTree", "BackgroundLeft",
+      ", \"ZPlaneLocalOffset\": -1, \"BlockFocus\": true", -820, 2240, 2510 },
+    // This one also holds the text: it stays, without its picture.
+    { "DisplayBox", "\"xorigin\": 100, \"yorigin\": 0, \"width\": 1612, \"height\": 2160", "TechTreePanel", "DisplayPicture", "", 100, 1612, 1612 },
+};
+enum { AoeTreePictureCount = sizeof(AoeTreePictures) / sizeof(*AoeTreePictures) };
+
+// The first place between p and end where the pattern matches (AoeMatch), or NULL.
+static const char *AoeFind(const char *p, const char *end, const char *pattern) {
+    for (; p < end; p++) if (*p == *pattern && AoeMatch(p, pattern)) return p;
+    return NULL;
+}
+
+// The widget with this name, from its brace to the one that closes it; false when there is none.
+static bool AoeWidgetNamed(const char *text, const char *name, const char **from, const char **to) {
+    char find[64];
+    snprintf(find, sizeof(find), "\"Name\": \"%s\"", name);
+    const char *p = AoeFind(text, text + strlen(text), find);
+    while (p && p > text && !AoeMatch(p, "{ \"Widget\"")) p--;
+    if (!p || p == text) return false;
+    *from = p;
+    int deep = 0;
+    for (bool quoted = false; *p; p++) {
+        if (*p == '"') quoted = !quoted;
+        else if (!quoted && *p == '{') deep++;
+        else if (!quoted && *p == '}' && --deep == 0) { *to = p + 1; return true; }
+    }
+    return false;
+}
+
+// The three parts of a picture for a page this high. A widget shows of its picture what lies inside of it.
+static int AoeTreePieces(const AoeTreePicture *t, int page, char *to, size_t room) {
+    static const char *const names[] = { "Above", "", "Below" };
+    const double High = 2160, Upper = 480, Lower = 1560, over = (page - High) / 2;      // inside the first and the last age
+    const double from[] = { -over, Upper, Lower, High + over };
+    int n = 0;
+    for (int i = 0; i < 3; i++) {
+        double high = High * (i == 0 ? 1 + over / Upper : i == 2 ? 1 + over / (High - Lower) : 1);
+        double y = i == 0 ? 0 : i == 1 ? -Upper : from[3] - high - Lower;
+        n += snprintf(to + n, room - (size_t)n, "%s{\"Widget\": {\"Type\": \"Base\", \"Name\": \"%s%s\", \"ViewPort\": {\"xorigin\": %d, \"yorigin\": %.6g, "
+                      "\"width\": %d, \"height\": %.6g, \"alignment\": \"TopLeft\"}, \"Image\": {\"xorigin\": 0, \"yorigin\": %.6g, \"width\": %d, \"height\": %.6g, "
+                      "\"alignment\": \"TopLeft\"}%s, \"StateMaterials\": {\"StateNormal\": {\"Material\": \"%s\"}}}}", i ? ", " : "", t->piece, names[i],
+                      t->x, from[i], t->reach, from[i + 1] - from[i], y, t->width, high, t->more, t->material);
+    }
+    return n;
+}
+
 static char *AoeTreeBackdrop(const char *text, int page) {
-    static const char None[] = "\"Material\": \"None\"", High[] = "\"height\": 2160", Ours[] = "\"Material\": \"DefaultBackground\"";
-    const char *first = strstr(text, "\"BackgroundLeft\""), *none = strstr(text, None), *image = strstr(text, "\"Image\"");
-    const char *high = image ? strstr(image, High) : NULL;
-    if (!first || !none || !high || !(image < high && high < none && none < first) || !strstr(first, "BackgroundMiddleTechTree")) return NULL;
-    size_t room = strlen(text) + sizeof(Ours) + 16;
-    char *out = malloc(room);
-    if (out) snprintf(out, room, "%.*s\"height\": %d%.*s%s%s", (int)(high - text), text, page, (int)(none - high) - (int)sizeof(High) + 1, high + sizeof(High) - 1,
-                     Ours, none + sizeof(None) - 1);
+    enum { Room = 2000 };                           // for the parts of one picture
+    size_t room = strlen(text) + Room * AoeTreePictureCount;
+    char *out = AoeFind(text, text + strlen(text), "\"Name\": \"ScreenTechTree\"") ? malloc(room) : NULL, *to = out;
+    if (!out) return NULL;
+    const char *p = text;
+    for (int i = 0; i < AoeTreePictureCount; i++) {
+        const AoeTreePicture *t = &AoeTreePictures[i];
+        const char *from, *end, *look = NULL;
+        char find[64];
+        snprintf(find, sizeof(find), "\"Material\": \"%s\"", t->material);
+        if (AoeWidgetNamed(p, t->name, &from, &end) && AoeFind(from, end, t->was)) look = AoeFind(from, end, find);
+        if (!look) { free(out); return NULL; }
+        memcpy(to, p, (size_t)(from - p));
+        to += from - p;
+        to += AoeTreePieces(t, page, to, Room);
+        p = end;
+        if (strcmp(t->name, t->piece) == 0) continue;
+        to += snprintf(to, room - (size_t)(to - out), ", %.*s\"Material\": \"None\"", (int)(look - from), from);
+        p = AoeMatch(look, find);
+    }
+    strcpy(to, p);
     return out;
 }
 
