@@ -15,10 +15,11 @@ build() {
         -Wno-incomplete-implementation -Wno-protocol -Wno-objc-protocol-method-implementation -Wno-unused-variable \
         -Werror=implicit-function-declaration -Werror=incompatible-pointer-types \
         -Iruntime/common -Iruntime/appkit -Iruntime/steam \
-        tests/simulator/TouchHarness.m runtime/appkit/WindowViewHost.m runtime/appkit/GameBridge.m \
+        tests/simulator/TouchHarness.m runtime/appkit/WindowViewHost.m runtime/appkit/GameBridge.m runtime/appkit/TesterLink.m \
         runtime/appkit/EventCompat.m runtime/appkit/AppKitMisc.m runtime/appkit/ScreenCompat.m runtime/appkit/AppLifecycle.m \
         -framework UIKit -framework Foundation -framework QuartzCore -framework GameController -framework CoreGraphics \
         -framework Metal -framework CoreImage -framework ImageIO -framework Security -framework AudioToolbox -framework AVFoundation \
+        -framework ReplayKit -framework CoreMedia -framework CoreVideo \
         -Wl,-alias,_OBJC_CLASS_\$_AoeNSColor,_OBJC_CLASS_\$_NSColor -Wl,-alias,_OBJC_METACLASS_\$_AoeNSColor,_OBJC_METACLASS_\$_NSColor \
         -o "$APP/TouchHarness"
 }

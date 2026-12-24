@@ -327,6 +327,7 @@ def main() -> int:
         ROOT / "runtime/appkit/AppLifecycle.m",
         ROOT / "runtime/appkit/WindowViewHost.m",
         ROOT / "runtime/appkit/GameBridge.m",
+        ROOT / "runtime/appkit/TesterLink.m",
         ROOT / "runtime/appkit/ScreenCompat.m",
         ROOT / "runtime/appkit/EventCompat.m",
         ROOT / "runtime/appkit/AppKitMisc.m",
@@ -373,7 +374,8 @@ def main() -> int:
                 "-framework", "UIKit", "-framework", "QuartzCore", "-framework", "GameController",
                 "-framework", "Metal", "-framework", "CoreGraphics", "-framework", "AudioToolbox",
                 "-framework", "AVFoundation", "-framework", "CoreAudio", "-framework", "CoreImage",
-                "-framework", "ImageIO", "-framework", "Security", "-framework", "Network", "-lc++", "-lz",
+                "-framework", "ImageIO", "-framework", "Security", "-framework", "Network", "-framework", "ReplayKit",
+                "-framework", "CoreMedia", "-framework", "CoreVideo", "-lc++", "-lz",
                 "-Wl,-alias,_OBJC_CLASS_$_AoeNSColor,_OBJC_CLASS_$_NSColor",
                 "-Wl,-alias,_OBJC_METACLASS_$_AoeNSColor,_OBJC_METACLASS_$_NSColor",
             ]

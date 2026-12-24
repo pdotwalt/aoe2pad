@@ -16,6 +16,7 @@
 #include "RenderScale.h"
 #import "SteamRoute.h"
 #import "DataDownloader.h"
+#import "TesterLink.h"
 
 extern void AoeInvokeOriginalLaunchAfterUIKitReady(void);
 extern int AoeStartLocalSteamIPC(void) __attribute__((weak_import));
@@ -449,6 +450,11 @@ static BOOL AoeDataFolderReady(NSString *dataPath) {
         AoeInvokeOriginalLaunchAfterUIKitReady();
     });
     return YES;
+}
+
+- (BOOL)application:(UIApplication *)app openURL:(NSURL *)url options:(NSDictionary<UIApplicationOpenURLOptionsKey, id> *)options {
+    (void)app; (void)options;
+    return AoeTesterLinkOpens(url);
 }
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {

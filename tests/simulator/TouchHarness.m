@@ -6,6 +6,7 @@
 #import <QuartzCore/QuartzCore.h>
 #include <sys/mman.h>
 #include "GameBridge.h"
+#include "TesterLink.h"
 #include "StandInGame.h"
 #include "RenderScale.h"
 
@@ -252,6 +253,15 @@ static void pushKey(NSString *name, double held) {
     onMain(^{ [b sendActionsForControlEvents:UIControlEventTouchUpInside]; });
     rest(0.12);
 }
+
+// Through UIKit itself, as a finger on the glass: hit test, gestures, buttons.
+static void tester(NSArray *fingers) {
+    dispatch_semaphore_t over = dispatch_semaphore_create(0);
+    onMain(^{ AoeTesterPlay(@{@"fingers": fingers}, nil, ^{ dispatch_semaphore_signal(over); }); InputFrame = Frames; });
+    dispatch_semaphore_wait(over, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC));
+    rest(0.2);
+}
+static NSDictionary *fingerPath(NSArray *path) { return @{@"path": path}; }
 
 static NSCursor *Cursor;
 static NSUInteger count(NSString *prefix) {
@@ -666,6 +676,29 @@ static void script(void) {
     onMain(^{ gone = [[NSClassFromString(@"AoeTouchHUD") performSelector:@selector(shared)] valueForKeyPath:@"palette.hidden"] != nil &&
                      [[[NSClassFromString(@"AoeTouchHUD") performSelector:@selector(shared)] valueForKeyPath:@"palette.hidden"] boolValue]; });
     check(gone, @"the Pencil palette closes with the next touch");
+
+    // Someone at another computer
+    fresh(NULL, 0);
+    tester(@[fingerPath(@[@[@0, @(UnitX), @(UnitY)], @[@0.06, @(UnitX), @(UnitY)]])]);
+    check([seen() isEqualToString:@"select"], @"a tester's tap selects");
+    fresh(NULL, 0);
+    AoeVec grabbed = tileAt(500, 400);
+    tester(@[fingerPath(@[@[@0, @500, @400], @[@0.4, @700, @440], @[@0.6, @700, @440]])]);
+    check(off(grabbed, 700, 440) < 6, @"a tester's drag moves the map with the finger");
+    fresh(NULL, 0);
+    double was = AOE_AT(float, Game_, 0xaa8);
+    tester(@[fingerPath(@[@[@0, @600, @400], @[@0.5, @500, @400], @[@0.6, @500, @400]]), fingerPath(@[@[@0, @760, @400], @[@0.5, @860, @400], @[@0.6, @860, @400]])]);
+    check(AOE_AT(float, Game_, 0xaa8) > was + 0.05, @"a tester's two fingers zoom");
+    fresh(Knight, 0);
+    UIView *key = keyNamed(@"Patrol");
+    __block CGPoint k;
+    onMain(^{ k = [key convertPoint:CGPointMake(27, 27) toView:nil]; });
+    tester(@[fingerPath(@[@[@0, @(k.x), @(k.y)], @[@0.08, @(k.x), @(k.y)]])]);
+    check([seen() isEqualToString:@"patrol"], @"a tester's tap presses a key of the rail");
+    __block NSData *picture;
+    onMain(^{ picture = AoeTesterPicture(); });
+    [picture writeToFile:[NSString stringWithFormat:@"%s/9-what-testers-see.png", getenv("HARNESS_OUT") ?: "/tmp"] atomically:YES];
+    check(picture.length > 20000, @"a tester gets a picture");
     fresh(NULL, 0);
     check(!Imitated, @"in all of this, touch never caused a mouse or key event");
 }
