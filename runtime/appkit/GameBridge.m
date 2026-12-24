@@ -23,6 +23,7 @@ static double StateTime;
 static AoeCam Camera;
 static AoeHand Hand;
 static AoeUi Ui;
+static AoePanelScale Panels;
 static double MenuFrameAt;
 static void (*MenuUpdate)(void *interface, float seconds);
 
@@ -99,6 +100,12 @@ static void AoePublish(void *view, double now) {
     });
 }
 
+// From the menus on, so that a match starts with it.
+static void AoeSizePanels(void) {
+    void *game = AoeBaseGame(&Game), *draw = game ? Game.drawSystem(game) : NULL;
+    if (draw) AoeFitPanels(&Game, &Panels, AOE_AT(int32_t, draw, 0x5cc), AOE_AT(int32_t, draw, 0x5d0));
+}
+
 // Once per start: whether a list really went where the finger moved it.
 static void AoeCheckList(void) {
     static int frames;
@@ -124,6 +131,7 @@ static void AoeRunMenus(double now) {
 void AoeBridgeMenuFrame(void *interface, float seconds) {
     double now = CACurrentMediaTime();
     MenuFrameAt = now;
+    AoeSizePanels();
     AoeRunMenus(now);
     if (MenuUpdate) MenuUpdate(interface, seconds);
 }
@@ -136,7 +144,10 @@ uint64_t AoeBridgeFrame(void *view) {
     Input.acts.n = 0;
     os_unfair_lock_unlock(&Lock);
     if (AoeBaseGame(&Game) && AoeProgramMode(AoeBaseGame(&Game)) == 1) AoeTrialTick(AoeTrialMatch, now);
-    if (now - MenuFrameAt > 0.25) AoeRunMenus(now);     // the interface is not updated on its own
+    if (now - MenuFrameAt > 0.25) {     // the interface is not updated on its own
+        AoeSizePanels();
+        AoeRunMenus(now);
+    }
     uint64_t r = AoeGameFrame(&Game, view, &Camera, &Hand, &in, now);
     AoePublish(view, now);
     return r;
@@ -181,6 +192,7 @@ void AoeBridgeAttach(const AoeGame *game) {
     Game = *game;
     memset(&Camera, 0, sizeof(Camera));
     memset(&Ui, 0, sizeof(Ui));
+    memset(&Panels, 0, sizeof(Panels));
     Hand = AoeHandFree;
     AOE_AT(void *, Game.base, AoeAtKeyQuery) = (void *)AoeKeyAsked;
     atomic_store(&Active, true);

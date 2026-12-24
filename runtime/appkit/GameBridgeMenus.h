@@ -188,7 +188,8 @@ static inline double AoeUiDistance(AoeVec a, AoeVec b) { return hypot(a.x - b.x,
 static inline AoeVec AoeUiAim(const AoeGame *g, AoeUi *ui, AoeVec p) {
     static const double way[8][2] = { {0, -1}, {0, 1}, {-1, 0}, {1, 0}, {-0.7, -0.7}, {0.7, -0.7}, {-0.7, 0.7}, {0.7, 0.7} };
     AoeUiTell(g, ui, AoeUiMove, p, 0);
-    if (ui->zone != AoeZoneMenu || AoeControlUnder(g)) return p;
+    void *game = AoeBaseGame(g);
+    if (ui->zone != AoeZoneMenu || !game || !g->takesInput(game, 1) || AoeControlUnder(g)) return p;
     for (int i = 0; i < 16; i++) {
         double r = AoeAimNear[i / 8] * ui->h;
         AoeVec q = { p.x + way[i % 8][0] * r, p.y + way[i % 8][1] * r };

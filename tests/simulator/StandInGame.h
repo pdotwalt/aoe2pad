@@ -255,6 +255,7 @@ static void buildGame(uint8_t *memory) {        // memory: 0x5b00000 zeroed byte
     AOE_AT(void *, Base, AoeAtInterface) = Base;
     AOE_AT(void *, Base, AoeAtMovie + 0x30) = (void *)skipped;
     AOE_AT(void *, Settings, 0x40) = SettingNode;
+    AOE_AT(float, Base, AoeAtPanelScale) = 1;
     AOE_AT(int32_t, SettingNode, 0x10) = 3;
     AOE_AT(int32_t, SettingNode, 0x14) = 1;
     AOE_AT(int32_t, Draw, 0x5cc) = (int)PxW;

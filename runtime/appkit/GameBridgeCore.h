@@ -18,6 +18,7 @@
 enum {
     AoeAtBaseGame = 0x5708280, AoeAtScreen = 0x59eeca8, AoeAtEditor = 0x59f0b68, AoeAtSettings = 0x4d38310,
     AoeAtTextFocus = 0x4d09218, AoeAtInterface = 0x5a03850,
+    AoeAtPanelScale = 0x4d30428,            // size of all panels in a match, 1 = 100 % in the game's options
     AoeAtKeyQuery = 0x4d1ee10,              // the interface asks this function, if set, which keys are down
     AoeAtViewUpdate = 0x4a05b50 + 0x60,     // entry of the map view's method table
     AoeAtMenuUpdate = 0x4aa5880,            // entry of the interface's method table
@@ -130,6 +131,7 @@ typedef struct {
     bool rotatable;         // the building being placed can be turned (gates)
     double glide;           // map momentum, px/s
     int32_t w, h;           // view size, px
+    double unit;            // px per unit of the panels' layout files, 0 = not known
     int areas;              // HUD panels, px
     AoeIntRect area[AoeMaxAreas];
 } AoeGameState;
@@ -224,6 +226,32 @@ static inline int AoeProgramMode(void *game) {
     return p ? AOE_AT(int32_t, p, 8) : 0;
 }
 
+// --- Size of the panels in a match ---
+
+// The game fits its panels to a 16:9 picture. A squarer screen leaves them small for fingers, with
+// room above them: there they take the same part of the height as on a PC, and an eighth more.
+static inline double AoePanelFit(double w, double h) {
+    double spare = w > 0 && h > 0 ? h / w * 16 / 9 - 1 : 0;     // 1/3 at 4:3
+    return 1 + 1.5 * fmin(fmax(spare, 0), 1.0 / 3);
+}
+
+// The player's own choice in the options stays in effect, on top of ours.
+enum { AoePanelUnitsWide = 2392 };      // resources and menu buttons side by side
+typedef struct { float game, ours; } AoePanelScale;
+
+static inline float *AoePanelScaleAt(const AoeGame *g) { return &AOE_AT(float, g->base, AoeAtPanelScale); }
+
+static inline void AoeFitPanels(const AoeGame *g, AoePanelScale *p, double w, double h) {
+    float now;
+    __atomic_load(AoePanelScaleAt(g), &now, __ATOMIC_ACQUIRE);
+    if (!(now >= 0.5f && now <= 3)) return;
+    if (now != p->ours) p->game = now;
+    float widest = 3840.0f / AoePanelUnitsWide, want = p->game * (float)AoePanelFit(w, h);
+    if (want > widest) want = fmaxf(p->game, widest);
+    p->ours = want;
+    if (now != want) __atomic_store(AoePanelScaleAt(g), &want, __ATOMIC_RELEASE);
+}
+
 static inline void AoeReadState(const AoeGame *g, void *view, const AoeCam *cam, AoeGameState *s) {
     memset(s, 0, offsetof(AoeGameState, area));
     void *game = AoeBaseGame(g), *screen = AoeScreen(g), *player = AOE_AT(void *, view, 0x158);
@@ -242,6 +270,7 @@ static inline void AoeReadState(const AoeGame *g, void *view, const AoeCam *cam,
     s->glide = AoeCamSpeed(cam);
     s->w = AOE_AT(int32_t, view, 0x198);
     s->h = AOE_AT(int32_t, view, 0x19c);
+    s->unit = fmin(s->w / 3840.0, s->h / 2160.0) * *AoePanelScaleAt(g);
     for (uint8_t *n = AOE_AT(uint8_t *, screen, 0xd20); n && s->areas < AoeMaxAreas; n = AOE_AT(uint8_t *, n, 0)) {
         AoeIntRect r = AOE_AT(AoeIntRect, n, 0x28);
         if (r.right > r.left && r.bottom > r.top) s->area[s->areas++] = r;

@@ -170,7 +170,9 @@ static void AoeAfter(NSTimeInterval s, dispatch_block_t block) {
 // The minimap jumps on touch-down and follows the finger, like a slider.
 - (BOOL)pointInMinimap:(CGPoint)windowPoint {
     AoeVec f = [self fraction:windowPoint];
-    return f.x > 0.74 && f.y > 0.72;
+    AoeGameState s = AoeBridgeState();
+    if (!AoeBridgeActive() || s.unit <= 0) return f.x > 0.74 && f.y > 0.72;
+    return f.x * s.w > s.w - 860 * s.unit && f.y * s.h > s.h - 413 * s.unit;    // mappanel.json
 }
 
 // --- Telling the game ---

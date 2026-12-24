@@ -231,6 +231,7 @@ static void shot(NSString *name) {
         NSData *png = [r PNGDataWithActions:^(UIGraphicsImageRendererContext *c) { (void)c; [Win drawViewHierarchyInRect:Win.bounds afterScreenUpdates:YES]; }];
         [png writeToFile:[NSString stringWithFormat:@"%s/%@.png", getenv("HARNESS_OUT") ?: "/tmp", name] atomically:YES];
     });
+    rest(0.06);     // the picture holds everything up; go on once the game draws again
 }
 static UIView *keyNamed(NSString *name) {
     __block UIView *found;

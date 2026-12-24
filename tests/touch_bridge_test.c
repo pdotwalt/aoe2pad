@@ -62,6 +62,27 @@ static void drag(double x, double y, double x2, double y2, int steps, bool rest)
 static double offset(uint8_t *list) { return AOE_AT(float, list, list == Side_ ? 0x1d4 : 0x1e0); }
 static bool close_(double a, double b, double by) { return fabs(a - b) <= by; }
 
+// The panels of a match: fingers get larger ones where the screen has room, on top of the player's choice.
+static void panelSize(void) {
+    fresh(NULL, 0);
+    CHECK(close_(AoePanelFit(2400, 1800), 1.5, 0.001) && AoePanelFit(3840, 2160) == 1 && AoePanelFit(3440, 1440) == 1);
+    CHECK(close_(AoePanelFit(2420, 1668), 1.34, 0.01) && close_(AoePanelFit(1000, 1000), 1.5, 0.001) && AoePanelFit(0, 0) == 1);
+    static const struct { float game, want; } ask[] = { { 1, 1.5f }, { 0.8f, 1.2f }, { 1.25f, 3840 / 2392.0f }, { 1, 1.5f } };
+    AoePanelScale p = { 0 };
+    float *at = AoePanelScaleAt(&G);
+    for (size_t i = 0; i < sizeof(ask) / sizeof(*ask); i++) {
+        *at = ask[i].game;                      // the player moves the slider in the options
+        for (int n = 0; n < 3; n++) AoeFitPanels(&G, &p, 2400, 1800);
+        CHECK(close_(*at, ask[i].want, 0.001));
+    }
+    AoeFitPanels(&G, &p, 3840, 2160);
+    CHECK(*at == 1);                            // a screen as wide as a PC's: as the game has it
+    *at = 0;
+    AoeFitPanels(&G, &p, 2400, 1800);
+    CHECK(*at == 0);                            // not set up yet
+    *at = 1;
+}
+
 static void map(void) {
     fresh(NULL, 0);
     act(AoeActTap, UnitX, UnitY, 1, 0); frames(1); ONLY("select");
@@ -157,6 +178,14 @@ static void menus(void) {
     // Twice, a little off: the game gets the same spot.
     touchAt(906, 704, AoeZoneMenu); act(AoeActRelease, 906, 704, 0, 0); frames(3);
     SEES("menu left alone | menu down 900,700 | menu up 900,700 | menu left alone");
+    // Where no menu takes input, nothing is searched for: that would light up the panels of the match.
+    Ui_.menuTakes = 0; Ui_.panelTakes = 1;
+    fresh(NULL, 0);
+    touchAt(1125, 530, AoeZoneMenu); frames(1);
+    CHECK(strstr(Notes, "panel at 1125,530") && !strstr(strstr(Notes, "panel at") + 1, "panel at"));
+    act(AoeActRelease, 1125, 530, 0, 0); frames(3);
+    Ui_.menuTakes = 1; Ui_.panelTakes = 0;
+
     // Right beside a button counts for the button; further away, and on it, the finger's own place.
     double near = 0.012 * PxH / Scale, far = 0.022 * PxH / Scale;
     double beside[][2] = { {1125, 530 + near * 0.8}, {1125, 500 - near * 0.8}, {1100 - far * 0.9, 515}, {1150 + far * 0.6, 500 - far * 0.6} };
@@ -328,6 +357,7 @@ int main(void) {
     AOE_AT(void *, Base, AoeAtKeyQuery) = (void *)keyAsked;
     In.touch = true;
     map();
+    panelSize();
     menus();
     panels();
     if (!Failed) puts("OK");
