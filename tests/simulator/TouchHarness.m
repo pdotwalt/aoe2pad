@@ -690,10 +690,12 @@ static void script(void) {
     pushKey(@"Group", 0.05);
     check(count(@"make group") == 1 && count(@"group") == 1, @"hold a group key to assign, tap it to select");
     setenv("AOE2PAD_PAGE_HEIGHT", "2880", 1);
-    fresh(Knight, 0);
+    fresh(NULL, 0);
+    fresh(Knight, 0);       // the rails follow the selection
     check(!keyNamed(@"Group") && keyNamed(@"Army") && keyNamed(@"More"), @"no group keys where the game has its row of groups");
     shot(@"3b-army-group-row");
     unsetenv("AOE2PAD_PAGE_HEIGHT");
+    fresh(NULL, 0);
     fresh(Knight, 0);
     pushKey(@"Deselect", 0.05);
     check(AOE_AT(int32_t, Player, 0x474) == 0, @"Deselect deselects");
