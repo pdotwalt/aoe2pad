@@ -242,7 +242,7 @@ static UIView *keyNamed(NSString *name) {
             UIView *v = q.lastObject;
             [q removeLastObject];
             if (v.hidden) continue;
-            if ([v isKindOfClass:UIButton.class] && [v.accessibilityLabel isEqualToString:name]) found = v;
+            if ([v isKindOfClass:UIControl.class] && [v.accessibilityLabel isEqualToString:name]) found = v;
             [q addObjectsFromArray:v.subviews];
         }
     });
@@ -692,6 +692,42 @@ static void script(void) {
     onMain(^{ gone = [[NSClassFromString(@"AoeTouchHUD") performSelector:@selector(shared)] valueForKeyPath:@"palette.hidden"] != nil &&
                      [[[NSClassFromString(@"AoeTouchHUD") performSelector:@selector(shared)] valueForKeyPath:@"palette.hidden"] boolValue]; });
     check(gone, @"the Pencil palette closes with the next touch");
+
+    // More: opens beside its key, a choice stays open, a tap beside it only closes it.
+    __block CGPoint at;
+    BOOL (^touchKey)(NSString *) = ^BOOL(NSString *name) {
+        UIView *v = keyNamed(name);
+        if (!v) return NO;
+        onMain(^{ at = [v convertPoint:CGPointMake(CGRectGetMidX(v.bounds), CGRectGetMidY(v.bounds)) toView:nil]; });
+        tester(@[fingerPath(@[@[@0, @(at.x), @(at.y)], @[@0.08, @(at.x), @(at.y)]])]);
+        rest(0.3);
+        return YES;
+    };
+    BOOL (^drawsBox)(void) = ^BOOL { return [NSUserDefaults.standardUserDefaults boolForKey:@"Aoe2PadDragSelects"]; };
+    fresh(Knight, 0);
+    check(touchKey(@"More") && keyNamed(@"Game menu") && keyNamed(@"Gestures"), @"More opens");
+    shot(@"10-more");
+    __block BOOL inside = YES;
+    for (NSString *n in @[@"Game menu", @"Gestures", @"Moves the map", @"Draws a selection box", @"Swap left and right"]) {
+        UIView *v = keyNamed(n);
+        onMain(^{ inside = inside && v && v.bounds.size.height >= 44 && CGRectContainsRect(Win.bounds, [v convertRect:v.bounds toView:nil]); });
+    }
+    check(inside, @"all of it is on the screen, in rows a finger can hit");
+    check(touchKey(@"Draws a selection box") && drawsBox() && keyNamed(@"Game menu"), @"a choice takes effect and stays open");
+    check(touchKey(@"Moves the map") && !drawsBox(), @"and can be taken back");
+    clear();
+    tester(@[fingerPath(@[@[@0, @200, @300], @[@0.08, @200, @300]])]);
+    rest(0.3);
+    check(!keyNamed(@"Game menu") && !seen().length && keyNamed(@"Attack"), @"a tap beside it closes it and does nothing else");
+    touchKey(@"More");
+    check(touchKey(@"Game menu") && [seen() isEqualToString:@"game menu"] && !keyNamed(@"Gestures"), @"Game menu opens the game's menu");
+    touchKey(@"More");
+    touchKey(@"Gestures");
+    __block UIView *guide;
+    onMain(^{ for (UIView *v in Win.subviews) if ([NSStringFromClass(v.class) isEqualToString:@"AoeGuideView"]) guide = v; });
+    check(guide != nil && !keyNamed(@"Game menu"), @"Gestures shows the card again");
+    onMain(^{ [guide touchesEnded:[NSSet set] withEvent:nil]; });
+    rest(0.3);
 
     // Eight players: the list of scores reaches up from the minimap.
     __block CGRect more, idle, deselect;

@@ -202,11 +202,25 @@ static const NSTimeInterval AoeKeyHold = 0.42;
 @interface AoeGuideView : UIView
 @end
 
+// A row of what opens beside the More key
+@interface AoeMoreRow : UIControl
+@property(nonatomic, copy) void (^run)(void);
+@property(nonatomic) BOOL keepsOpen, on;
+- (instancetype)initWithTitle:(NSString *)title symbol:(NSString *)symbol;
+@end
+// Covers the window, so that a tap beside it only closes it.
+@interface AoeMoreView : UIView
+- (void)show:(NSArray *)rows beside:(CGRect)key;    // AoeMoreRow, or a heading
+- (void)appear;
+- (void)close;
+@end
+
 @interface AoeTouchHUD : NSObject
 @property(nonatomic, strong) AoeRail *commandRail, *selectRail, *palette;
 @property(nonatomic, strong) UILabel *hint;     // what the game waits for; a mouse sees it in the cursor
 @property(nonatomic, weak) UIWindow *window;
 @property(nonatomic, strong) AoeGuideView *guide;
+@property(nonatomic, strong) AoeMoreView *more;
 @end
 
 static UIColor *AoeInk(void) { return [UIColor colorWithRed:0.97 green:0.90 blue:0.74 alpha:1]; }
@@ -243,14 +257,9 @@ static UIColor *AoeGold(CGFloat alpha) { return [UIColor colorWithRed:0.88 green
     b.layer.cornerRadius = 14;
     b.layer.cornerCurve = kCACornerCurveContinuous;
     b.layer.borderWidth = 1;
-    if (a == AoeRailMore) {
-        b.menu = [self moreMenu];
-        b.showsMenuAsPrimaryAction = YES;
-    } else {
-        [b addTarget:self action:@selector(keyDown:) forControlEvents:UIControlEventTouchDown];
-        [b addTarget:self action:@selector(keyUp:) forControlEvents:UIControlEventTouchUpInside];
-        [b addTarget:self action:@selector(keyCancelled:) forControlEvents:UIControlEventTouchUpOutside | UIControlEventTouchCancel];
-    }
+    [b addTarget:self action:@selector(keyDown:) forControlEvents:UIControlEventTouchDown];
+    [b addTarget:self action:@selector(keyUp:) forControlEvents:UIControlEventTouchUpInside];
+    [b addTarget:self action:@selector(keyCancelled:) forControlEvents:UIControlEventTouchUpOutside | UIControlEventTouchCancel];
     return b;
 }
 
@@ -327,6 +336,8 @@ static UIColor *AoeGold(CGFloat alpha) { return [UIColor colorWithRed:0.88 green
 }
 
 - (NSString *)hintText {
+    // While something is being placed, the game says so itself.
+    if (AoeBridgeActive() && AoeCurrentMode() != AoeModeTarget) return nil;
     switch (AoeCurrentMode()) {
         case AoeModePlace: return @"Drag it into place, lift to build";
         case AoeModePlaceLine: return @"Draw the line";
@@ -355,7 +366,7 @@ static UIColor *AoeGold(CGFloat alpha) { return [UIColor colorWithRed:0.88 green
         above = MIN(bottom, MAX(h * s.scoreTop / s.h - AoeKeyGap, h * 0.12 + atRight.bounds.size.height));
     atRight.center = CGPointMake(right, above - atRight.bounds.size.height / 2);
     atLeft.center = CGPointMake(left, bottom - atLeft.bounds.size.height / 2);
-    self.guide.frame = w.bounds;
+    self.guide.frame = self.more.frame = w.bounds;
 }
 
 - (void)refreshInWindow:(UIWindow *)w {
@@ -368,6 +379,7 @@ static UIColor *AoeGold(CGFloat alpha) { return [UIColor colorWithRed:0.88 green
         AoeSyncQueueModifier();
         if (!AoeInMatch()) AoeZoomEstimate = 1.0;
         [self hidePalette];
+        [self.more removeFromSuperview];
     }
     self.commandRail.hidden = self.selectRail.hidden = !show;
     NSString *hint = show ? [self hintText] : nil;
@@ -389,6 +401,7 @@ static UIColor *AoeGold(CGFloat alpha) { return [UIColor colorWithRed:0.88 green
     [self.window bringSubviewToFront:self.commandRail];
     [self.window bringSubviewToFront:self.selectRail];
     [self.window bringSubviewToFront:self.hint];
+    if (self.more.superview) [self.window bringSubviewToFront:self.more];
     if (self.guide.superview) [self.window bringSubviewToFront:self.guide];
     [self refreshKeys];
     if (![NSUserDefaults.standardUserDefaults boolForKey:AoePrefGuideSeen]) [self showGuide];
@@ -416,6 +429,7 @@ static UIColor *AoeGold(CGFloat alpha) { return [UIColor colorWithRed:0.88 green
 static BOOL AoeHasHoldVariant(AoeRailAction a) { return a >= AoeRailIdle && a <= AoeRailGroup3; }
 
 - (void)perform:(AoeRailButton *)b all:(BOOL)all {
+    if (b.action == AoeRailMore) { [self showMore]; return; }
     AoeCommandArmedUntil = 0;
     if (b.action != AoeRailBack && AoeBridgeDirect()) {
         AoeBridgeAct(AoeActCommand, (AoeVec){0, 0}, AoeCommandFor(b.action, all), 0);
@@ -501,55 +515,60 @@ static BOOL AoeHasHoldVariant(AoeRailAction a) { return a >= AoeRailIdle && a <=
 
 - (void)hidePalette { self.palette.hidden = YES; }
 
-// --- Options ---
+// --- More ---
 
-- (UIAction *)option:(NSString *)title on:(BOOL)on set:(void (^)(void))set {
+- (AoeMoreRow *)row:(NSString *)title symbol:(NSString *)symbol run:(void (^)(void))run {
+    AoeMoreRow *r = [[AoeMoreRow alloc] initWithTitle:title symbol:symbol];
+    r.run = run;
+    return r;
+}
+// A choice stays open, so its effect can be seen and taken back.
+- (AoeMoreRow *)choice:(NSString *)title symbol:(NSString *)symbol on:(BOOL)on set:(void (^)(void))set {
     __weak AoeTouchHUD *ws = self;
-    UIAction *a = [UIAction actionWithTitle:title image:nil identifier:nil handler:^(UIAction *x) {
-        (void)x;
-        set();
-        AoeTouchHUD *s = ws;
-        s.selectRail.keys.lastObject.menu = [s moreMenu];
-        [s layout];
-    }];
-    a.state = on ? UIMenuElementStateOn : UIMenuElementStateOff;
-    return a;
+    AoeMoreRow *r = [self row:title symbol:symbol run:^{ set(); [ws layout]; [ws fillMore]; }];
+    r.keepsOpen = YES;
+    r.on = on;
+    return r;
 }
 
-- (UIAction *)command:(NSString *)title symbol:(NSString *)symbol run:(void (^)(void))run {
-    return [UIAction actionWithTitle:title image:[UIImage systemImageNamed:symbol] identifier:nil
-                             handler:^(UIAction *x) { (void)x; run(); }];
-}
-
-- (UIMenu *)moreMenu {
+- (void)fillMore {
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     BOOL swap = [d boolForKey:AoePrefSwapRails], selects = AoeDragSelects(), bridge = AoeBridgeEnabled();
-    NSMutableArray *layouts = [NSMutableArray array];
-    [@[@"Definitive", @"Classic", @"HD", @"Left-handed"] enumerateObjectsUsingBlock:^(NSString *n, NSUInteger i, BOOL *stop) {
-        (void)stop;
-        [layouts addObject:[self option:n on:[d integerForKey:AoePrefHotkeys] == (NSInteger)i set:^{
-            [d setInteger:(NSInteger)i forKey:AoePrefHotkeys];
-        }]];
-    }];
-    UIMenu *drag = [UIMenu menuWithTitle:@"Dragging one finger" children:@[
-        [self option:@"Moves the map" on:!selects set:^{ [d setBool:NO forKey:AoePrefDragSelects]; }],
-        [self option:@"Draws a selection box" on:selects set:^{ [d setBool:YES forKey:AoePrefDragSelects]; }]]];
-    NSMutableArray *choices = [NSMutableArray arrayWithObjects:drag,
-        [self option:@"Swap sides" on:swap set:^{ [d setBool:!swap forKey:AoePrefSwapRails]; }],
-        [self option:@"Direct control (after restart)" on:bridge set:^{ AoeBridgeSetEnabled(!bridge); }], nil];
-    // Without the bridge the keys press the game's hotkeys and have to know them.
-    if (!AoeBridgeActive()) [choices insertObject:[UIMenu menuWithTitle:@"Hotkey layout in game" children:layouts] atIndex:2];
-    UIMenu *options = [UIMenu menuWithTitle:@"Touch options" image:[UIImage systemImageNamed:@"slider.horizontal.3"]
-                                 identifier:nil options:0 children:choices];
     __weak AoeTouchHUD *ws = self;
-    return [UIMenu menuWithTitle:@"" children:@[
-        [self command:@"Gestures" symbol:@"hand.draw" run:^{ [ws showGuide]; }],
-        options,
-        [self command:@"Game menu" symbol:@"gearshape" run:^{
+    NSMutableArray *rows = [NSMutableArray arrayWithObjects:
+        [self row:@"Game menu" symbol:@"gearshape" run:^{
             if (AoeBridgeDirect()) { AoeBridgeAct(AoeActGameMenu, (AoeVec){0, 0}, 0, 0); return; }
             AoeMenuOpen = YES;
             AoeTapHotkey(AoeHotkeyFor(AoeRailGameMenu, NO));
-        }]]];
+        }],
+        [self row:@"Gestures" symbol:@"hand.draw" run:^{ [ws showGuide]; }],
+        @"Dragging one finger",
+        [self choice:@"Moves the map" symbol:@"arrow.up.and.down.and.arrow.left.and.right" on:!selects set:^{ [d setBool:NO forKey:AoePrefDragSelects]; }],
+        [self choice:@"Draws a selection box" symbol:@"rectangle.dashed" on:selects set:^{ [d setBool:YES forKey:AoePrefDragSelects]; }],
+        @"Keys",
+        [self choice:@"Swap left and right" symbol:@"arrow.left.arrow.right" on:swap set:^{ [d setBool:!swap forKey:AoePrefSwapRails]; }], nil];
+    // Without the bridge the keys press the game's hotkeys and have to know them.
+    if (!AoeBridgeActive()) {
+        [rows addObject:[self choice:@"Direct control after restart" symbol:@"bolt" on:bridge set:^{ AoeBridgeSetEnabled(!bridge); }]];
+        [rows addObject:@"Hotkey layout in the game"];
+        [@[@"Definitive", @"Classic", @"HD", @"Left-handed"] enumerateObjectsUsingBlock:^(NSString *n, NSUInteger i, BOOL *stop) {
+            (void)stop;
+            [rows addObject:[self choice:n symbol:@"keyboard" on:[d integerForKey:AoePrefHotkeys] == (NSInteger)i set:^{
+                [d setInteger:(NSInteger)i forKey:AoePrefHotkeys];
+            }]];
+        }];
+    }
+    UIView *key = self.selectRail.keys.lastObject;
+    [self.more show:rows beside:[key convertRect:key.bounds toView:self.window]];
+}
+
+- (void)showMore {
+    UIWindow *w = self.window;
+    if (!w || self.more.superview) return;
+    self.more = [[AoeMoreView alloc] initWithFrame:w.bounds];
+    [w addSubview:self.more];
+    [self fillMore];
+    [self.more appear];
 }
 
 // --- Gesture guide ---
@@ -563,6 +582,123 @@ static BOOL AoeHasHoldVariant(AoeRailAction a) { return a >= AoeRailIdle && a <=
     [w addSubview:self.guide];
     [UIView animateWithDuration:0.2 animations:^{ self.guide.alpha = 1; }];
 }
+@end
+
+static UIView *AoeCard(void) {
+    UIView *card = [UIView new];
+    card.backgroundColor = [UIColor colorWithRed:0.09 green:0.08 blue:0.07 alpha:0.96];
+    card.layer.cornerRadius = 22;
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+    card.layer.borderWidth = 1;
+    card.layer.borderColor = AoeGold(0.5).CGColor;
+    return card;
+}
+
+static const CGFloat AoeRowHeight = 52, AoeRowWide = 304;
+
+@implementation AoeMoreRow {
+    UIImageView *_check;
+}
+- (instancetype)initWithTitle:(NSString *)title symbol:(NSString *)symbol {
+    if (!(self = [super initWithFrame:CGRectMake(0, 0, AoeRowWide, AoeRowHeight)])) return nil;
+    UIImageSymbolConfiguration *size = [UIImageSymbolConfiguration configurationWithPointSize:18 weight:UIImageSymbolWeightMedium];
+    UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:symbol withConfiguration:size]];
+    icon.tintColor = AoeGold(1);
+    icon.contentMode = UIViewContentModeCenter;
+    icon.frame = CGRectMake(12, 0, 34, AoeRowHeight);
+    UILabel *text = [[UILabel alloc] initWithFrame:CGRectMake(58, 0, AoeRowWide - 58 - 46, AoeRowHeight)];
+    text.text = title;
+    text.font = [UIFont systemFontOfSize:17 weight:UIFontWeightMedium];
+    text.textColor = AoeInk();
+    text.adjustsFontSizeToFitWidth = YES;
+    text.minimumScaleFactor = 0.8;
+    _check = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"checkmark" withConfiguration:size]];
+    _check.tintColor = AoeGold(1);
+    _check.contentMode = UIViewContentModeCenter;
+    _check.frame = CGRectMake(AoeRowWide - 46, 0, 34, AoeRowHeight);
+    _check.hidden = YES;
+    for (UIView *v in @[icon, text, _check]) { v.userInteractionEnabled = NO; [self addSubview:v]; }
+    self.layer.cornerRadius = 14;
+    self.layer.cornerCurve = kCACornerCurveContinuous;
+    self.isAccessibilityElement = YES;
+    self.accessibilityLabel = title;
+    self.accessibilityTraits = UIAccessibilityTraitButton;
+    return self;
+}
+- (void)setOn:(BOOL)on {
+    _on = on;
+    _check.hidden = !on;
+    self.accessibilityTraits = UIAccessibilityTraitButton | (on ? UIAccessibilityTraitSelected : 0);
+}
+- (void)setHighlighted:(BOOL)highlighted {
+    [super setHighlighted:highlighted];
+    self.backgroundColor = highlighted ? AoeGold(0.28) : nil;
+}
+@end
+
+@implementation AoeMoreView {
+    UIView *_card;
+}
+- (instancetype)initWithFrame:(CGRect)frame {
+    if (!(self = [super initWithFrame:frame])) return nil;
+    self.accessibilityViewIsModal = YES;
+    _card = AoeCard();
+    [self addSubview:_card];
+    return self;
+}
+- (void)show:(NSArray *)rows beside:(CGRect)key {
+    [_card.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];
+    const CGFloat pad = 8;
+    CGFloat y = pad;
+    for (id r in rows) {
+        if ([r isKindOfClass:NSString.class]) {
+            UILabel *head = [[UILabel alloc] initWithFrame:CGRectMake(pad + 14, y + 10, AoeRowWide - 28, 18)];
+            head.text = r;
+            head.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+            head.textColor = [UIColor colorWithWhite:1 alpha:0.55];
+            [_card addSubview:head];
+            y += 32;
+            continue;
+        }
+        AoeMoreRow *row = r;
+        row.frame = CGRectMake(pad, y, AoeRowWide, AoeRowHeight);
+        [row addTarget:self action:@selector(chosen:) forControlEvents:UIControlEventTouchUpInside];
+        [_card addSubview:row];
+        y += AoeRowHeight;
+    }
+    CGSize size = CGSizeMake(AoeRowWide + 2 * pad, y + pad);
+    CGRect area = CGRectInset(UIEdgeInsetsInsetRect(self.bounds, self.superview.safeAreaInsets), 10, 10);
+    BOOL right = CGRectGetMidX(key) > CGRectGetMidX(self.bounds);
+    CGFloat x = right ? CGRectGetMinX(key) - 12 - size.width : CGRectGetMaxX(key) + 12;
+    // Ends beside the key, and grows out of it.
+    _card.bounds = (CGRect){ CGPointZero, size };
+    _card.layer.anchorPoint = CGPointMake(right ? 1 : 0, 1);
+    _card.layer.position = CGPointMake(right ? x + size.width : x, MAX(MIN(CGRectGetMaxY(key), CGRectGetMaxY(area)), CGRectGetMinY(area) + size.height));
+}
+- (void)chosen:(AoeMoreRow *)row {
+    void (^run)(void) = row.run;
+    if (!row.keepsOpen) [self close];
+    if (run) run();
+}
+- (void)appear {
+    _card.alpha = 0;
+    _card.transform = CGAffineTransformMakeScale(0.85, 0.85);
+    [UIView animateWithDuration:0.18 delay:0 options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut animations:^{
+        self->_card.alpha = 1;
+        self->_card.transform = CGAffineTransformIdentity;
+    } completion:nil];
+}
+- (void)close {
+    self.userInteractionEnabled = NO;
+    [UIView animateWithDuration:0.12 animations:^{ self->_card.alpha = 0; } completion:^(BOOL done) { (void)done; [self removeFromSuperview]; }];
+}
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    (void)event;
+    for (UITouch *t in touches) if (!CGRectContainsPoint(_card.frame, [t locationInView:self])) { [self close]; return; }
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { (void)touches; (void)event; }
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { (void)touches; (void)event; }
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { (void)touches; (void)event; }
 @end
 
 // Covers the window until it is tapped away, so nothing is ordered by accident while reading.
@@ -616,12 +752,7 @@ static BOOL AoeHasHoldVariant(AoeRailAction a) { return a >= AoeRailIdle && a <=
     foot.textColor = [UIColor colorWithWhite:1 alpha:0.55];
     [list addArrangedSubview:foot];
 
-    UIView *card = [UIView new];
-    card.backgroundColor = [UIColor colorWithRed:0.09 green:0.08 blue:0.07 alpha:0.96];
-    card.layer.cornerRadius = 22;
-    card.layer.cornerCurve = kCACornerCurveContinuous;
-    card.layer.borderWidth = 1;
-    card.layer.borderColor = AoeGold(0.5).CGColor;
+    UIView *card = AoeCard();
     card.translatesAutoresizingMaskIntoConstraints = NO;
     list.translatesAutoresizingMaskIntoConstraints = NO;
     [card addSubview:list];

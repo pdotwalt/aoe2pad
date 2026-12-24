@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for the menu layouts that fit the screen (compiles runtime/common/MenuLayouts.h)."""
+"""Unit tests for the files changed on their way to the game: menus, texts, mods (compiles headers of runtime/common)."""
 import shutil
 import subprocess
 import tempfile
@@ -10,12 +10,34 @@ ROOT = Path(__file__).resolve().parents[1]
 CC = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
 
 PROGRAM = r"""
+#define _GNU_SOURCE
 #include <assert.h>
 #include "MenuLayouts.h"
+#include "TouchTexts.h"
+#include "ModPanels.h"
 #undef NDEBUG
 static const char *Background = "<Page>\n<Canvas Width=\"3840\" Height=\"2160\">\n<Rectangle Width=\"5120\" Height=\"2160\" Canvas.Left=\"-640\"/>\n</Canvas></Page>";
 
-int main(void) {
+int main(int argc, char **argv) {
+    // A mod that brings panels for a match: its folder is shown to be empty, other folders are not.
+    assert(argc == 2);
+    char path[512];
+    static const struct { const char *folder; bool hidden; } mods[] = {
+        { "mods/subscribed/1_Panels/widgetui", true }, { "mods/subscribed/1_Panels/widgetui/textures/ingame", true },
+        { "mods/subscribed/1_Panels", false }, { "mods/subscribed/1_Panels/resources", false }, { "mods/subscribed/1_Panels/widgetui2", false },
+        { "mods/subscribed/2_Menu/widgetui", false }, { "mods/local/3/widgetui", false }, { "widgetui", false },
+    };
+    for (size_t i = 0; i < sizeof(mods) / sizeof(*mods); i++) {
+        snprintf(path, sizeof(path), "%s/%s", argv[1], mods[i].folder);
+        DIR *d = AoeOpenInsteadOfModPanels(path, argv[1]);
+        assert((d != NULL) == mods[i].hidden);
+        int n = 0;
+        while (d && readdir(d)) n++;
+        assert(!d || n == 2);
+        if (d) closedir(d);
+    }
+    assert(!AoeOpenInsteadOfModPanels(NULL, argv[1]) && !AoeOpenInsteadOfModPanels(path, NULL));
+
     // 4:3 iPads in both directions, the 11 inch one, and screens the game's own page fits
     assert(AoeLayoutHeight(1376, 1032) == 2880 && AoeLayoutHeight(1200, 1600) == 2880);
     assert(AoeLayoutHeight(1210, 834) == 2647);
@@ -32,14 +54,49 @@ int main(void) {
     assert(!AoeLayoutFor("screen/screendefaultbackground.xaml", twice, 2880));
     assert(!AoeLayoutFor("screen/other.xaml", Background, 2880));
 
-    // Pictures the game draws itself: every one of them, nothing else of the file.
-    #define PICTURE(w, h) "{\"ViewPort\": {\"width\": 3840, \"height\": 2160},\r\n\"Image\": {\"width\": " w ",\r\n  \"height\": " h ", \"noclip\": true}}"
-    t = AoeLayoutFor("widgetui/screenmainmenu.json", PICTURE("5120", "2160") PICTURE("5120", "2160"), 2880);
-    assert(t && strcmp(t, PICTURE("6826", "2880") PICTURE("6826", "2880")) == 0);
+    // The older screens. Their page starts in its middle and is enlarged; the picture behind is as large as
+    // the page then. A screen that is enlarged less, or not at all, has a larger picture instead.
+    #define PORT(x, y, at) "{\"ViewPort\": {\"xorigin\": " x ", \"yorigin\": " y ", \"width\": 3840, \"height\": 2160, \"alignment\": \"" at "\"}, "
+    #define PICTURE(w, h) "\"Image\": {\"width\": " w ", \"height\": " h ", \"noclip\": true}"
+    #define REST "\"Widgets\": [{\"ViewPort\": {\"xorigin\": 0, \"yorigin\": 0}}]"
+    #define LISTS(line, high) "\"height\": " high ", \"height\": " high ", \"linesize\": " line ", \"linesize\": 400"
+    t = AoeLayoutFor("widgetui/screenmapselection.json", PORT("0", "0", "TopLeft") REST PICTURE("5120", "2160") LISTS("40", "380"), 2880);
+    assert(t && strcmp(t, PORT("1920", "1080", "CentreCentre") REST PICTURE("5120", "2160") LISTS("72", "616")) == 0);
+    free(t);
+    t = AoeLayoutFor("widgetui/screenloadgame.json", "{\r\n \"ViewPort\" :\r\n {\t\"xorigin\": 0,\r\n\"yorigin\": 0, \"width\": 3840,\"height\": 2160, \"alignment\": \"TopLeft\"}, " REST PICTURE("5120", "2160"), 2880);
+    assert(t && strstr(t, "{\r\n " "\"ViewPort\": {\"xorigin\": 1920") && strstr(t, PICTURE("5866", "2475")));   // 2880 / (1920 / 1650)
+    free(t);
+    t = AoeLayoutFor("widgetui/screenmainmenu.json", PORT("0", "0", "TopLeft") REST PICTURE("5120", "2160") PICTURE("5120", "2160"), 2880);
+    assert(t && strcmp(t, PORT("0", "0", "TopLeft") REST PICTURE("6826", "2880") PICTURE("6826", "2880")) == 0);
+    free(t);
+    // Not written like the others: keeps its size, and its picture covers the screen.
+    t = AoeLayoutFor("widgetui/screenmapselection.json", PORT("9", "0", "TopLeft") REST PICTURE("5120", "2160"), 2880);
+    assert(t && strcmp(t, PORT("9", "0", "TopLeft") REST PICTURE("6826", "2880")) == 0);
     free(t);
     assert(!AoeLayoutFor("widgetui/screenmainmenu.json", PICTURE("5120", "2000"), 2880));
     assert(!AoeLayoutFor("widgetui/screenmainmenu.json", PICTURE("5120", "2160") "\"x\": 5120", 2880));
-    assert(!AoeLayoutFor("widgetui/screenmainmenu.json", PICTURE("4000", "2160"), 2880));
+    assert(!AoeLayoutFor("widgetui/screenmainmenu.json", PICTURE("4000", "2160") LISTS("40", "380") LISTS("40", "379"), 2880));
+    assert(!AoeLayoutFor("widgetui/other.json", PICTURE("5120", "2160"), 2880));
+    assert(AoePageZoom(1440, 2880) > 1.333 && AoePageZoom(1440, 2880) < 1.334 && AoePageZoom(1440, 2647) < 1.23);
+    assert(AoePageZoom(1650, 2880) < 1.17 && AoePageZoom(0, 2880) == 1 && AoePageZoom(1440, 2160) == 1 && AoePageZoom(1440, 1700) == 1);
+
+    // Clicks become taps, and options about mouse buttons keep their names.
+    static const char *say[][2] = {
+        { "3085 \"Click where you want to unpack.\"", "3085 \"Tap where you want to unpack.\"" },
+        { "3095 \"Click where you want to build the building.\"", "3095 \"Drag it into place, lift to build.\"" },
+        { "3096 \"Click and drag where you want to build the wall.\"", "3096 \"Drag where you want to build the wall.\"" },
+        { "1 \"To trade, click the Ship then right-click another Dock\"", "1 \"To trade, tap the Ship then tap another Dock\"" },
+        { "2 \"<b>Toggle<b>\\nClick to toggle. Double-click it. Clicked\"", "2 \"<b>Toggle<b>\\nTap to toggle. Double-tap it. Clicked\"" },
+        { "3 \"by clicking a Monk and RIGHT-clicking the relic, clicked.\"", "3 \"by tapping a Monk and tapping the relic, tapped.\"" },
+        { "4 \"left-clicking selects, right-clicking commands\"", NULL }, { "5 \"One-Click Garrisoning\"", NULL },
+        { "6 \"Right Click Garrison\" 7 \"Click-Drag Scrolling Button\"", NULL }, { "IDS_CLICK_A \"Alt Click Garrison\"", NULL },
+        { "8 \"Villager Double-Click\" \"Clickers\" \"Right click to ban\"", NULL }, { "9 \"Nothing\"", NULL },
+    };
+    for (size_t i = 0; i < sizeof(say) / sizeof(*say); i++) {
+        t = AoeTouchText(say[i][0]);
+        if (say[i][1] ? !t || strcmp(t, say[i][1]) : t != NULL) { printf("%s -> %s\n", say[i][0], t ? t : "unchanged"); return 1; }
+        free(t);
+    }
 
     // Rules of a file are listed together, so that every file is changed once and completely.
     size_t files = 0;
@@ -67,9 +124,13 @@ class MenuLayoutTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             src, exe = Path(d) / "t.c", Path(d) / "t"
             src.write_text(PROGRAM)
+            for f in ("mods/subscribed/1_Panels/widgetui/CommandPanel.json", "mods/subscribed/1_Panels/widgetui/textures/ingame/a.png",
+                      "mods/subscribed/2_Menu/widgetui/screenmainmenu.json", "widgetui/commandpanel.json"):
+                (Path(d) / f).parent.mkdir(parents=True, exist_ok=True)
+                (Path(d) / f).touch()
             subprocess.run([CC, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-g", "-fsanitize=address,undefined",
                             "-I", str(ROOT / "runtime/common"), str(src), "-o", str(exe)], check=True)
-            r = subprocess.run([str(exe)], capture_output=True, text=True)
+            r = subprocess.run([str(exe), d], capture_output=True, text=True)
             self.assertEqual((r.returncode, r.stdout.strip()), (0, "ok"), r.stderr)
 
 

@@ -91,6 +91,8 @@ _Static_assert(sizeof(AoeWidgetInput) == 0x48 && offsetof(AoeWidgetInput, w) == 
     F(int, wheel, (void *windows, int delta, int x, int y), 0x259bba4) \
     F(int, leave, (void *windows), 0x259bbf0) \
     F(int, dropPress, (void *windows), 0x259bd48) \
+    F(void, setFirstRow, (void *list, int row), 0x2ab19cc) \
+    F(void, drawList, (void *list, uint32_t z), 0x2ab41f4) \
     F(void *, pointer, (void), 0x23ef5e0) \
     F(void *, under, (void *pointer), 0x23f5c6c) \
     F(AoePointF, pointIn, (void *pointer, void *element), 0x23f0db4) \

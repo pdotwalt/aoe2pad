@@ -16,6 +16,7 @@
 #include <unistd.h>
 #include "AoeCompat.h"
 #include "DataTreeIndex.h"
+#include "ModPanels.h"
 
 static _Thread_local int AoeSteamDlopenReentry;
 
@@ -94,6 +95,8 @@ static int AoeAccess(const char *path, int mode) {
 }
 
 static DIR *AoeOpendir(const char *path) {
+    DIR *instead = AoeOpenInsteadOfModPanels(path, getenv("AOE2PAD_LAYOUT_DIR"));
+    if (instead) return instead;
     AoeTreeEntry *e = NULL;
     int kind = AoeTreeLookup(path, &e);
     if (kind == AoeTreeAbsent) { errno = ENOENT; return NULL; }

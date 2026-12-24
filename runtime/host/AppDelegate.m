@@ -430,16 +430,16 @@ static BOOL AoeDataFolderReady(NSString *dataPath) {
     }
 }
 
-// The game reads its files from here (DataTreeIndex.h), and the menu layouts in the shape of this
-// screen (MenuLayouts.h).
+// The game reads its files from here (DataTreeIndex.h), some of them as copies changed for touch, with
+// the menus in the shape of this screen (MenuLayouts.h).
 static void AoeUseDataFolder(NSString *root) {
     CGSize s = UIScreen.mainScreen.bounds.size;
     int page = AoeLayoutHeight(s.width, s.height);
     NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
     NSString *layouts = [caches stringByAppendingPathComponent:@"MenuLayouts"];
-    if (page && [NSFileManager.defaultManager createDirectoryAtPath:layouts withIntermediateDirectories:YES attributes:nil error:nil]) {
+    if ([NSFileManager.defaultManager createDirectoryAtPath:layouts withIntermediateDirectories:YES attributes:nil error:nil]) {
         setenv("AOE2PAD_LAYOUT_DIR", layouts.fileSystemRepresentation, 1);
-        setenv("AOE2PAD_PAGE_HEIGHT", [NSString stringWithFormat:@"%d", page].UTF8String, 1);
+        if (page) setenv("AOE2PAD_PAGE_HEIGHT", [NSString stringWithFormat:@"%d", page].UTF8String, 1);
     }
     setenv("AOE2PAD_DATA_INDEX_ROOT", root.fileSystemRepresentation, 1);
 }

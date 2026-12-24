@@ -4,11 +4,13 @@
 // leaves nothing behind when it lifts: no pointer, no highlight, no open tooltip.
 //
 //   Menu     touching highlights, lifting presses; a slide moves the list under the finger, or
-//            the slider, scroll bar or picture if there is no list to move
+//            the slider, scroll bar or picture if there is no list to move. The lists of the older
+//            screens are moved by GameBridgePages.h.
 //   Panel    touching highlights and shows the tooltip, lifting presses what is under the finger
 //   Minimap  pressed as long as the finger is down
 //   Video    a tap skips it
 #include "GameBridgeCore.h"
+#include "GameBridgePages.h"
 
 static const double AoeMenuHold = 0.25;     // s; a resting finger presses, if nothing can scroll
 static const double AoeTwice = 0.35;        // s between the taps of a double tap
@@ -17,7 +19,7 @@ static const double AoeAimNear[] = { 0.012, 0.022 };     // of the screen height
 static const double AoeListGlide = 0.5;     // s; time constant of a thrown list, as on iPad
 static const double AoeListNotch = 0.035;   // of the screen height; for lists that only know steps
 
-typedef enum { AoeUiFree, AoeUiOpen, AoeUiPressed, AoeUiScrolls, AoeUiSteps } AoeUiState;
+typedef enum { AoeUiFree, AoeUiOpen, AoeUiPressed, AoeUiScrolls, AoeUiRows, AoeUiSteps } AoeUiState;
 
 typedef struct {
     AoeUiState state;
@@ -35,6 +37,9 @@ typedef struct {
     double unit, from, grip;        // list units per px, offset and finger when it was taken
     double offset, speed, tick;     // speed in px/s
     AoeTrail trail;
+    // The list of an older screen under the finger
+    AoePageLists *pages;    // NULL without them
+    AoePageList rows;
     AoeActs todo;
 } AoeUi;
 
@@ -168,6 +173,23 @@ static inline void AoeListTake(const AoeGame *g, AoeUi *ui, void *list, bool acr
     AoeUiTell(g, ui, AoeUiLeave, ui->at, 0);
 }
 
+// --- Lists of the older screens ---
+
+static inline bool AoeRowsUnder(const AoeGame *g, const AoeUi *ui, AoeVec p, double now, AoePageList *found) {
+    void *game = AoeBaseGame(g);
+    return ui->pages && ui->zone == AoeZoneMenu && game && g->takesInput(game, 0) &&
+           AoePageListAt(ui->pages, p.x / ui->w, p.y / ui->h, now, found);
+}
+static inline void AoeUiHoldRows(const AoeGame *g, AoeUi *ui, double now) {
+    ui->from = AoeRowsTake(ui->pages, &ui->rows, now);
+    ui->grip = ui->at.y;
+    ui->state = AoeUiRows;
+    ui->trail.count = 0;
+    AoeTrailAdd(&ui->trail, ui->at, now);
+    AoeUiTell(g, ui, AoeUiLeave, ui->at, 0);
+}
+static inline double AoeRowsPer(const AoeUi *ui) { return 1 / (ui->rows.pitch * ui->h); }     // px
+
 // --- What the finger does ---
 
 // Videos listen to keys only. A tap gives their player the key that ends them.
@@ -211,6 +233,10 @@ static inline void AoeUiSlide(const AoeGame *g, AoeUi *ui, double now) {
     bool across = fabs(d.x) > fabs(d.y), fixed;
     void *list = AoeListUnder(g, across, &fixed);
     if (list) { AoeListTake(g, ui, list, across, now); return; }
+    if (!fixed && AoeRowsUnder(g, ui, ui->start, now, &ui->rows)) {
+        fixed = ui->start.x >= ui->rows.bar * ui->w;
+        if (!fixed) { AoeUiHoldRows(g, ui, now); return; }
+    }
     if (!fixed && fabs(d.y) > fabs(d.x) * 1.2) {        // panels know steps only
         ui->state = AoeUiSteps;
         ui->grip = ui->start.y;
@@ -241,6 +267,7 @@ static inline void AoeUiAct(const AoeGame *g, AoeUi *ui, const AoeAct *a, double
         case AoeActTouch: {
             bool caught = ui->list && fabs(ui->speed) > 0;
             if (ui->state == AoeUiPressed) AoeUiTell(g, ui, AoeUiDrop, p, 0);
+            if (ui->state == AoeUiRows) AoeRowsThrow(ui->pages, 0, now);
             AoeUiEnd(ui);
             if (now - a->time > AoeActExpires) return;
             ui->zone = (AoeZone)a->count;
@@ -256,6 +283,10 @@ static inline void AoeUiAct(const AoeGame *g, AoeUi *ui, const AoeAct *a, double
                 return;
             }
             AoeListDrop(g, ui);
+            if (ui->pages && ui->zone == AoeZoneMenu && AoeRowsGliding(ui->pages, a->at.x, a->at.y, now, &ui->rows)) {
+                AoeUiHoldRows(g, ui, now);
+                return;
+            }
             ui->state = AoeUiOpen;
             if (ui->zone == AoeZoneMinimap) AoeUiPress(g, ui, p);
             else ui->start = AoeUiAim(g, ui, p);
@@ -267,6 +298,9 @@ static inline void AoeUiAct(const AoeGame *g, AoeUi *ui, const AoeAct *a, double
             if (ui->state == AoeUiScrolls) {
                 AoeTrailAdd(&ui->trail, p, now);
                 AoeListMove(g, ui, ui->from - (AoeAlong(ui, p) - ui->grip) * ui->unit);
+            } else if (ui->state == AoeUiRows) {
+                AoeTrailAdd(&ui->trail, p, now);
+                AoeRowsMove(ui->pages, ui->from - (p.y - ui->grip) * AoeRowsPer(ui));
             } else if (ui->state == AoeUiSteps) AoeUiStepTo(g, ui);
             else if (ui->state != AoeUiFree) AoeUiTell(g, ui, AoeUiMove, p, 0);
             return;
@@ -294,6 +328,10 @@ static inline void AoeUiAct(const AoeGame *g, AoeUi *ui, const AoeAct *a, double
                 ui->speed = a->kind == AoeActRelease ? AoeAlong(ui, v) : 0;
                 if (fabs(ui->speed) < 0.08 * ui->h) AoeListDrop(g, ui);
                 ui->tick = now;
+                AoeUiEnd(ui);
+            } else if (ui->state == AoeUiRows) {
+                double v = a->kind == AoeActRelease ? AoeTrailVelocity(&ui->trail, now).y : 0;
+                AoeRowsThrow(ui->pages, -v * AoeRowsPer(ui), now);
                 AoeUiEnd(ui);
             } else {
                 if (ui->state == AoeUiSteps) AoeUiTell(g, ui, AoeUiLeave, p, 0);
@@ -336,8 +374,10 @@ static inline void AoeUiFrame(const AoeGame *g, AoeUi *ui, const AoeActs *fresh,
 
     if (ui->state == AoeUiOpen && ui->zone == AoeZoneMenu && !ui->held && now - ui->began > AoeMenuHold) {
         bool fixed, ignored;
+        AoePageList rows;
         ui->held = true;
-        if (!AoeListUnder(g, false, &fixed) && !AoeListUnder(g, true, &ignored)) AoeUiPress(g, ui, ui->start);
+        if (!AoeListUnder(g, false, &fixed) && !AoeListUnder(g, true, &ignored) &&
+            !(AoeRowsUnder(g, ui, ui->start, now, &rows) && ui->start.x < rows.bar * ui->w)) AoeUiPress(g, ui, ui->start);
     }
     if (ui->state == AoeUiFree && ui->speed != 0) {
         double dt = now - ui->tick, k = exp(-dt / AoeListGlide);

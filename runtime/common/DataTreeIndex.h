@@ -15,6 +15,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include "MenuLayouts.h"
+#include "TouchTexts.h"
 
 enum { AoeTreeUnknown = 0, AoeTreePresent = 1, AoeTreeAbsent = 2 };
 
@@ -72,40 +73,57 @@ static void AoeTreeInsert(const char *canonical) {
     e->canonical = strdup(canonical);
 }
 
-// Gives the game the menu layouts for this screen (MenuLayouts.h) instead of its own.
-static void AoeTreeUseLayouts(void) {
+// Hands the game a changed copy of one of its files, kept in `dir`.
+static bool AoeTreeUseCopy(const char *dir, const char *file, char *(*change)(const char *file, const char *text, int page), int page) {
+    char path[PATH_MAX];
+    snprintf(path, sizeof(path), "%s/%s", AoeTreeRoot, file);
+    AoeTreeLower(path);
+    AoeTreeEntry *e = AoeTreeSlot(path, AoeTreeHash(path));
+    FILE *f = e->key && !e->ambiguous ? fopen(e->canonical, "rb") : NULL;
+    if (!f) return false;
+    size_t size = 4 << 20;          // the largest one has 2 MB
+    char *text = malloc(size);
+    size_t len = text ? fread(text, 1, size - 1, f) : 0;
+    fclose(f);
+    if (text) text[len] = 0;
+    char *changed = len && len < size - 1 && strlen(text) == len ? change(file, text, page) : NULL;
+    free(text);
+    if (!changed) return false;
+    int end = snprintf(path, sizeof(path), "%s/%s", dir, file);
+    for (int i = (int)strlen(dir) + 1; i < end && i < (int)sizeof(path); i++) if (path[i] == '/') path[i] = '-';
+    f = fopen(path, "wb");
+    bool ok = f && fputs(changed, f) >= 0;
+    if (f && fclose(f) != 0) ok = false;
+    free(changed);
+    char *use = ok ? strdup(path) : NULL;
+    if (!use) return false;
+    free(e->canonical);
+    e->canonical = use;
+    return true;
+}
+
+static char *AoeTreeLayout(const char *file, const char *text, int page) {
+    static const char wpf[] = "resources/_common/wpfg/";
+    return AoeLayoutFor(strncmp(file, wpf, sizeof(wpf) - 1) == 0 ? file + sizeof(wpf) - 1 : file, text, page);
+}
+static char *AoeTreeText(const char *file, const char *text, int page) { (void)file; (void)page; return AoeTouchText(text); }
+
+// Gives the game menus that fit this screen (MenuLayouts.h) and texts that speak of taps (TouchTexts.h).
+static void AoeTreeUseCopies(void) {
     const char *dir = getenv("AOE2PAD_LAYOUT_DIR"), *height = getenv("AOE2PAD_PAGE_HEIGHT"), *file;
-    int page = height ? atoi(height) : 0, changed = 0;
-    if (!dir || !page) return;
-    for (size_t n = 0; (file = AoeLayoutFile(n)); n++) {
-        char path[PATH_MAX];
-        bool picture = strncmp(file, AOE_PICTURES, sizeof(AOE_PICTURES) - 1) == 0;
-        snprintf(path, sizeof(path), "%s/%s%s", AoeTreeRoot, picture ? "" : "resources/_common/wpfg/", file);
-        AoeTreeLower(path);
-        AoeTreeEntry *e = AoeTreeSlot(path, AoeTreeHash(path));
-        FILE *f = e->key && !e->ambiguous ? fopen(e->canonical, "rb") : NULL;
-        if (!f) continue;
-        size_t size = 2 << 20;          // the largest one has 1 MB
-        char *text = malloc(size);
-        size_t len = text ? fread(text, 1, size - 1, f) : 0;
-        fclose(f);
-        if (text) text[len] = 0;
-        char *layout = len && len < size - 1 && strlen(text) == len ? AoeLayoutFor(file, text, page) : NULL;
-        free(text);
-        if (!layout) continue;
-        int end = snprintf(path, sizeof(path), "%s/%s", dir, file);
-        for (int i = (int)strlen(dir) + 1; i < end && i < (int)sizeof(path); i++) if (path[i] == '/') path[i] = '-';
-        f = fopen(path, "wb");
-        bool ok = f && fputs(layout, f) >= 0;
-        if (f && fclose(f) != 0) ok = false;
-        free(layout);
-        char *use = ok ? strdup(path) : NULL;
-        if (!use) continue;
-        free(e->canonical);
-        e->canonical = use;
-        changed++;
+    int page = height ? atoi(height) : 0, layouts = 0, texts = 0;
+    char path[PATH_MAX];
+    if (!dir) return;
+    for (size_t n = 0; page && (file = AoeLayoutFile(n)); n++) {
+        bool old = strncmp(file, AOE_PAGES, sizeof(AOE_PAGES) - 1) == 0;
+        snprintf(path, sizeof(path), "%s%s", old ? "" : "resources/_common/wpfg/", file);
+        layouts += AoeTreeUseCopy(dir, path, AoeTreeLayout, page);
     }
-    fprintf(stderr, "[AoE2Pad] %d menu layouts for a page of 3840x%d\n", changed, page);
+    for (size_t n = 0; n < sizeof(AoeTextFiles) / sizeof(*AoeTextFiles); n++) {
+        snprintf(path, sizeof(path), AOE_TEXTS "%s", AoeTextFiles[n]);
+        texts += AoeTreeUseCopy(dir, path, AoeTreeText, 0);
+    }
+    fprintf(stderr, "[AoE2Pad] %d menu layouts for a page of 3840x%d, %d texts\n", layouts, page, texts);
 }
 
 static void AoeTreeBuildIndex(void) {
@@ -170,7 +188,7 @@ static void AoeTreeBuildIndex(void) {
         count++;
     }
     fts_close(walk);
-    AoeTreeUseLayouts();
+    AoeTreeUseCopies();
     fprintf(stderr, "[AoE2Pad] DataTreeIndex ready entries=%zu root=%s\n", count, AoeTreeRoot);
 }
 

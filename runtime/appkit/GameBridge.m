@@ -25,6 +25,9 @@ static AoeCam Camera;
 static AoeHand Hand;
 static AoeUi Ui;
 static AoePanelScale Panels;
+// Shared with the thread of the older screens, which has a lock for it:
+static AoePageLists Pages = { .lock = PTHREAD_MUTEX_INITIALIZER };
+static AoeRowDraw Rows;                             // only on that thread
 static double MenuFrameAt;
 static void (*MenuUpdate)(void *interface, float seconds);
 
@@ -164,6 +167,18 @@ uint64_t AoeBridgeFrame(void *view) {
     return r;
 }
 
+// The older screens, on their own thread
+static int AoeBridgePageAspect(void *page) { return AoePageAspectOf(&Game, page); }
+static float AoeBridgePageScale(void *page) { return (float)AoePageZoomOf(&Game, page); }
+static void AoeBridgeDrawList(void *list, uint32_t z) { AoeDrawList(&Game, &Pages, &Rows, list, z, CACurrentMediaTime()); }
+#define AOE_CELL(name, at) \
+    void name(void *cell, void *list, const void *look, const float *where, uint32_t z, const float *clip, int selected) { \
+        AoeDrawCell(&Rows, (AoeCellDraw)(void *)(Game.base + (at)), cell, list, look, where, z, clip, selected); \
+    }
+static AOE_CELL(AoeBridgeDrawCell, AoeFnCellDraw)
+static AOE_CELL(AoeBridgeDrawCellWidget, AoeFnCellWidget)
+static AOE_CELL(AoeBridgeDrawCellIcons, AoeFnCellIcons)
+
 static void AoeTextFocusChanged(void *before, void *now) {
     (void)before;
     id on = now ? @YES : nil;
@@ -199,6 +214,27 @@ static bool AoeReplaceEntry(uint8_t *base, size_t at, void *theirs, void *ours) 
     return true;
 }
 
+// The older screens. Any of them does without, when it cannot be attached.
+static void AoeAttachPages(uint8_t *b) {
+    int screens = 0, cells = 0, all = 0;
+    for (int i = 0; i < AoeGamePageCount; i++) {
+        if (!AoeGamePages[i].methods) continue;
+        size_t at = AoeGamePages[i].methods;        // both entries or none
+        all++;
+        if (!AoeReplaceEntry(b, at + AoeAtPageScale, b + AoeFnPageScale, (void *)AoeBridgePageScale)) continue;
+        if (AoeReplaceEntry(b, at + AoeAtPageAspect, b + AoeFnPageAspect, (void *)AoeBridgePageAspect)) screens++;
+        else AoeReplaceEntry(b, at + AoeAtPageScale, (void *)AoeBridgePageScale, b + AoeFnPageScale);
+    }
+    enum { Kinds = sizeof(AoeAtCellDraw) / sizeof(*AoeAtCellDraw) };
+    for (int i = 0; i < Kinds; i++) cells += AoeReplaceEntry(b, AoeAtCellDraw[i], b + AoeFnCellDraw, (void *)AoeBridgeDrawCell);
+    cells += AoeReplaceEntry(b, AoeAtCellWidget, b + AoeFnCellWidget, (void *)AoeBridgeDrawCellWidget);
+    cells += AoeReplaceEntry(b, AoeAtCellIcons, b + AoeFnCellIcons, (void *)AoeBridgeDrawCellIcons);
+    // A list may only stop between two rows if all of its cells know about it.
+    bool lists = cells == Kinds + 2 && AoeReplaceEntry(b, AoeAtListDraw, b + AoeFnListDraw, (void *)AoeBridgeDrawList);
+    if (lists) Ui.pages = &Pages;
+    AOE_LOG("touch bridge: %d of %d older screens, lists %s", screens, all, lists ? "on" : "off");
+}
+
 void AoeBridgeAttach(const AoeGame *game) {
     Game = *game;
     memset(&Camera, 0, sizeof(Camera));
@@ -227,6 +263,7 @@ void AoeInstallGameBridge(void) {
             MenuUpdate = (void (*)(void *, float))menus;
             bool map = AoeReplaceEntry(b, AoeAtViewUpdate, (void *)game.update, (void *)AoeBridgeFrame);
             if (map && AoeReplaceEntry(b, AoeAtMenuUpdate, menus, (void *)AoeBridgeMenuFrame)) {
+                AoeAttachPages(b);
                 void **focus = (void **)(b + AoeAtTextFocus);
                 if (!*focus) *focus = (void *)AoeTextFocusChanged;
                 [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil

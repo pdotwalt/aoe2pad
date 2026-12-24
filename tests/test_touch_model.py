@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for the touch camera, the tap rules and the game bridge (compiles the headers in runtime/appkit)."""
+"""Unit tests for the touch camera, the tap rules and the game bridge (compiles the headers in runtime)."""
 import shutil
 import subprocess
 import tempfile
@@ -211,14 +211,20 @@ class TouchModelTest(unittest.TestCase):
             self.assertEqual(out.stdout.strip(), "OK")
             self.assertEqual(out.returncode, 0)
 
-    def test_bridge(self):
+    def run_with_stand_in(self, source):
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / "b"
             subprocess.run([CC, "-std=gnu11", "-Wall", "-Werror", "-Wno-unused-function", "-O1", "-I", str(ROOT / "runtime/appkit"),
-                            str(ROOT / "tests/touch_bridge_test.c"), "-o", str(exe), "-lm"], check=True)
+                            "-I", str(ROOT / "runtime/common"), str(ROOT / "tests" / source), "-o", str(exe), "-lm", "-lpthread"], check=True)
             out = subprocess.run([str(exe)], capture_output=True, text=True)
             self.assertEqual(out.stdout.strip(), "OK")
             self.assertEqual(out.returncode, 0)
+
+    def test_bridge(self):
+        self.run_with_stand_in("touch_bridge_test.c")
+
+    def test_pages(self):
+        self.run_with_stand_in("touch_pages_test.c")
 
 
 if __name__ == "__main__":
