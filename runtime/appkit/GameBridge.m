@@ -7,6 +7,7 @@
 #include <stdatomic.h>
 #include "AoeCompat.h"
 #include "GameBridge.h"
+#include "FaultNote.h"
 
 NSString *const AoeGameStateDidChange = @"AoeGameStateDidChange";
 NSString *const AoeTextFocusDidChange = @"AoeTextFocusDidChange";
@@ -310,6 +311,7 @@ void AoeInstallGameBridge(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         const char *why = NULL;
+        AoeArmFaultNote();
         const struct mach_header_64 *h = (const struct mach_header_64 *)_dyld_get_image_header(0);
         int failures = AoeTrialFailures();
         if (!AoeBridgeEnabled()) why = "switched off";
