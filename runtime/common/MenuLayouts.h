@@ -194,7 +194,8 @@ static int AoeNumber(const char *p, const char *end, const char *what, const cha
 static char *AoeTallerRows(const char *text) {
     enum { Row = 72, Between = 2, Edges = 16, Most = 14 };
     static const char List[] = "\"Name\": \"DropDownListBox\"";
-    char *out = malloc(strlen(text) + 8 * (size_t)AoeLayoutCount(text, List) + 1), *to = out;
+    size_t room = strlen(text) + 8 * (size_t)AoeLayoutCount(text, List) + 1;
+    char *out = malloc(room), *to = out;
     bool changed = false;
     if (!out) return NULL;
     const char *p = text, *next = strstr(text, List);
@@ -210,12 +211,12 @@ static char *AoeTallerRows(const char *text) {
             int rows = (was[i] - Edges) / (size + Between);
             memcpy(to, p, (size_t)(at[i] - p));
             to += at[i] - p;
-            to += sprintf(to, "%d", i == 2 ? Row : (rows < Most ? rows : Most) * (Row + Between) + Edges + 8);
+            to += snprintf(to, room - (size_t)(to - out), "%d", i == 2 ? Row : (rows < Most ? rows : Most) * (Row + Between) + Edges + 8);
             p = at[i] + strspn(at[i], "0123456789");
         }
         changed = true;
     }
-    strcpy(to, p);
+    memcpy(to, p, strlen(p) + 1);
     if (changed) return out;
     free(out);
     return NULL;
@@ -228,9 +229,39 @@ static char *AoeTreeBackdrop(const char *text, int page) {
     const char *first = strstr(text, "\"BackgroundLeft\""), *none = strstr(text, None), *image = strstr(text, "\"Image\"");
     const char *high = image ? strstr(image, High) : NULL;
     if (!first || !none || !high || !(image < high && high < none && none < first) || !strstr(first, "BackgroundMiddleTechTree")) return NULL;
-    char *out = malloc(strlen(text) + sizeof(Ours) + 16);
-    if (out) sprintf(out, "%.*s\"height\": %d%.*s%s%s", (int)(high - text), text, page, (int)(none - high) - (int)sizeof(High) + 1, high + sizeof(High) - 1,
+    size_t room = strlen(text) + sizeof(Ours) + 16;
+    char *out = malloc(room);
+    if (out) snprintf(out, room, "%.*s\"height\": %d%.*s%s%s", (int)(high - text), text, page, (int)(none - high) - (int)sizeof(High) + 1, high + sizeof(High) - 1,
                      Ours, none + sizeof(None) - 1);
+    return out;
+}
+
+// In a match, the groups of units and the button that makes one stand between the panel of commands and the
+// map. A squarer screen has no room there, they would cover the corner of the map. They get a line of their
+// own along the lower edge of the panel, below what it tells about units. NULL when it is another file.
+static char *AoeGroupRow(const char *text) {
+    enum { Groups = 21, InRow = 11, Size = 80, Left = 850, Top = 301, Right = 2404 };    // Right: "xopen"
+    size_t room = strlen(text) + 16 * (Groups + 1) + 1;
+    const char *p = text, *from = strstr(text, "\"Name\": \"GroupButtons\"");
+    if (!from || !strstr(text, "\"xopen\": 2404") || !strstr(from, "\"alignment\": \"TopRight\"")) return NULL;
+    char *out = malloc(room), *to = out;
+    for (int i = -1; out && i < Groups; i++) {
+        char name[40];
+        snprintf(name, sizeof(name), "\"Name\": \"Button%d\"", i);
+        if (i >= 0) from = strstr(from, name);
+        for (int y = 0; y < 2; y++) {
+            static const char *const what[] = { "\"xorigin\": ", "\"yorigin\": " };
+            const char *at = from ? strstr(from, what[y]) : NULL;
+            if (!at || at - from > 400) { free(out); return NULL; }
+            at += strlen(what[y]);
+            memcpy(to, p, (size_t)(at - p));
+            to += at - p;
+            int put = i < 0 ? (y ? Top + Size : Right - Left) : y ? -Size * (1 + i / InRow) : i % InRow * Size;
+            to += snprintf(to, room - (size_t)(to - out), "%d", put);
+            p = from = at + strspn(at, "-0123456789");
+        }
+    }
+    if (out) memcpy(to, p, strlen(p) + 1);
     return out;
 }
 
@@ -255,6 +286,7 @@ static char *AoeOldScreenFor(const AoeGamePage *g, const char *original, int pag
 static char *AoeLayoutFor(const char *file, const char *original, int page) {
     char *text = NULL;
     size_t pages = sizeof(AOE_PAGES) - 1;
+    if (strcmp(file, AOE_PAGES "commandpanel.json") == 0) return page >= AoePageHeight * 6 / 5 ? AoeGroupRow(original) : NULL;
     if (strncmp(file, AOE_PAGES, pages) == 0) {
         for (int i = 0; i < AoeGamePageCount; i++) {
             size_t n = strlen(AoeGamePages[i].name);
@@ -307,7 +339,8 @@ static const char *AoeLayoutFile(size_t n) {
         if (first && n-- == 0) return AoeLayoutRules[i].file;
     }
     static _Thread_local char name[80];
-    if (n >= AoeGamePageCount) return NULL;
+    if (n == AoeGamePageCount) return AOE_PAGES "commandpanel.json";
+    if (n > AoeGamePageCount) return NULL;
     snprintf(name, sizeof(name), AOE_PAGES "%s.json", AoeGamePages[n].name);
     return name;
 }

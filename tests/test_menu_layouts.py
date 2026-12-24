@@ -77,6 +77,20 @@ int main(int argc, char **argv) {
     assert(!AoeLayoutFor("widgetui/screenmainmenu.json", PICTURE("5120", "2000"), 2880));
     assert(!AoeLayoutFor("widgetui/screenmainmenu.json", PICTURE("5120", "2160") "\"x\": 5120", 2880));
     assert(!AoeLayoutFor("widgetui/screenmainmenu.json", PICTURE("4000", "2160") LISTS("20", "380", "380") LISTS("400", "380", "380"), 2880));
+    // The groups of a match get a line of their own, eleven of them and then the next one above it.
+    char groups[6000], *to = groups;
+    to += snprintf(to, 400, "{\"xopen\": 2404, \"Name\": \"Button1\", \"xorigin\": 5, \"Name\": \"GroupButtons\", \"Anchor\": {\"xorigin\": 590, \"yorigin\": 412, \"alignment\": \"TopRight\"}");
+    for (int i = 0; i < 21; i++) to += snprintf(to, 200, ", {\"Name\": \"Button%d\", \"xorigin\": %d, \"yorigin\": %d}", i, i == 20 ? -80 : i % 5 * 80, -80 - i / 5 * 80);
+    snprintf(to, 100, ", \"Name\": \"Button0\", \"xorigin\": 7, \"yorigin\": 8}");
+    t = AoeLayoutFor("widgetui/commandpanel.json", groups, 2880);
+    assert(t && strstr(t, "\"xorigin\": 5, \"Name\": \"GroupButtons\", \"Anchor\": {\"xorigin\": 1554, \"yorigin\": 381, "));
+    assert(strstr(t, "\"Button0\", \"xorigin\": 0, \"yorigin\": -80}") && strstr(t, "\"Button10\", \"xorigin\": 800, \"yorigin\": -80}"));
+    assert(strstr(t, "\"Button11\", \"xorigin\": 0, \"yorigin\": -160}") && strstr(t, "\"Button20\", \"xorigin\": 720, \"yorigin\": -160}, \"Name\": \"Button0\", \"xorigin\": 7, \"yorigin\": 8}"));
+    free(t);
+    assert(!AoeLayoutFor("widgetui/commandpanel.json", groups, 2400) && !AoeLayoutFor("widgetui/commandpanel.json", groups + 20, 2880));
+    *strstr(groups, "\"Button9\"") = ' ';
+    assert(!AoeLayoutFor("widgetui/commandpanel.json", groups, 2880));
+
     // The tech tree: the picture around the others covers the screen, they keep their size.
     #define TREE(high, look) "{\"Name\": \"Background\", \"ViewPort\": {\"height\": 2160}, \"Image\": {\"width\": 17147,\r\n \"height\": " high ", \"noclip\": true}, " \
         "\"Material\": \"" look "\", \"Name\": \"BackgroundLeft\", \"Image\": {\"height\": 2160}, \"Material\": \"BackgroundMiddleTechTree\"}"
