@@ -19,6 +19,8 @@ enum { AoePageWidth = 3840, AoePageHeight = 2160, AoeBackgroundWidth = 5120 };
 typedef struct { const char *file, *find, *put; int times; } AoeLayoutRule;
 
 #define AOE_LARGER "<Grid.LayoutTransform><ScaleTransform ScaleX=\"1.25\" ScaleY=\"1.25\" /></Grid.LayoutTransform>"
+#define AOE_BACKDROP "<Canvas Width=\"3840\" Height=\"@H@\" x:Name=\"CanvasPage\"><Rectangle Fill=\"Black\" Width=\"3840\" Height=\"@H@\" />" \
+    "<Image Source=\"{Binding ElementName=ImageBackground, Path=Source}\" Width=\"@W@\" Height=\"@H@\" Canvas.Left=\"@L@\" Opacity=\"0.35\" />"
 static const AoeLayoutRule AoeLayoutRules[] = {
     // Behind all menus
     { "screen/screendefaultbackground.xaml", "<Canvas Width=\"3840\" Height=\"2160\"", "<Canvas Width=\"3840\" Height=\"@H@\"", 1 },
@@ -46,6 +48,20 @@ static const AoeLayoutRule AoeLayoutRules[] = {
     { "panel/panelplayerlogin.xaml", "Height=\"2160\"", "Height=\"@H@\"", 4 },
     { "panel/panelevents.xaml", "Height=\"2160\"", "Height=\"@H@\"", 2 },
     { "panel/panelevents.xaml", "Canvas.Top=\"280\"", "Canvas.Top=\"370\"", 1 },
+
+    // Pictures with places to tap on them keep their shape; above and below, a dark copy fills the screen.
+    { "screen/screencampaignscenarioselection.xaml", "<Canvas Width=\"3840\" Height=\"2160\" x:Name=\"CanvasPage\">", AOE_BACKDROP, 1 },
+    { "screen/screencampaignscenarioselection.xaml", "<Image x:Name=\"ImageBackground\" ", "<Image x:Name=\"ImageBackground\" Canvas.Top=\"@0+50@\" ", 1 },
+    { "screen/screencampaignscenarioselection.xaml", "<Grid Width=\"3840\" Height=\"2160\">", "<Grid Width=\"3840\" Height=\"2160\" Canvas.Top=\"@0+50@\">", 1 },
+    { "screen/screencampaignscenarioselection.xaml", "x:Name=\"ribbon\" Width=\"1000\" Height=\"2160\"", "x:Name=\"ribbon\" Width=\"1000\" Height=\"@H@\" Canvas.Top=\"-@0+50@\"", 1 },
+    { "screen/screenartofwar.xaml", "<Canvas Width=\"3840\" Height=\"2160\" x:Name=\"CanvasPage\">", AOE_BACKDROP, 1 },
+    { "screen/screenartofwar.xaml", "<Image x:Name=\"ImageBackground\" ", "<Image x:Name=\"ImageBackground\" Canvas.Top=\"@0+50@\" ", 1 },
+    { "screen/screenartofwar.xaml", "<Grid Width=\"3840\" Height=\"2160\">", "<Grid Width=\"3840\" Height=\"2160\" Canvas.Top=\"@0+50@\">", 1 },
+    { "screen/screenartofwar.xaml", "x:Name=\"ribbon\" Width=\"1000\" Height=\"2160\"", "x:Name=\"ribbon\" Width=\"1000\" Height=\"@H@\" Canvas.Top=\"-@0+50@\"", 1 },
+    { "screen/screenhistoricalbattlesselection.xaml", "<Canvas Width=\"3840\" Height=\"2160\" x:Name=\"CanvasPage\">", AOE_BACKDROP, 1 },
+    { "screen/screenhistoricalbattlesselection.xaml", "<Image x:Name=\"ImageBackground\" ", "<Image x:Name=\"ImageBackground\" Canvas.Top=\"@0+50@\" ", 1 },
+    { "screen/screenhistoricalbattlesselection.xaml", "<Grid Width=\"3840\" Height=\"2160\">", "<Grid Width=\"3840\" Height=\"2160\" Canvas.Top=\"@0+50@\">", 1 },
+    { "screen/screenhistoricalbattlesselection.xaml", "x:Name=\"ribbon\" Width=\"1000\" Height=\"2160\"", "x:Name=\"ribbon\" Width=\"1000\" Height=\"@H@\" Canvas.Top=\"-@0+50@\"", 1 },
 
     // Drop-down lists, everywhere
     { "systemresourcescombobox.xaml", "MaxDropDownHeight\" Value=\"800\"", "MaxDropDownHeight\" Value=\"1200\"", 5 },
