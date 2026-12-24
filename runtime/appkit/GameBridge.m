@@ -90,9 +90,14 @@ static void AoeTrialTick(int begins, double now) {
 static void AoePublish(void *view, double now) {
     AoeGameState s;
     AoeReadState(&Game, view, &Camera, &s);
+    static double scoreTop;
+    static unsigned frames;
+    if (frames++ % 20 == 0) scoreTop = s.inMatch ? AoeScoreTop(&Game, s.unit, s.h) : 0;
+    s.scoreTop = scoreTop;
     os_unfair_lock_lock(&Lock);
     bool changed = s.inMatch != State.inMatch || s.menu != State.menu || s.selection != State.selection ||
-                   s.mode != State.mode || s.rotatable != State.rotatable;
+                   s.mode != State.mode || s.rotatable != State.rotatable ||
+                   fabs(s.scoreTop - State.scoreTop) > 1;
     memcpy(&State, &s, offsetof(AoeGameState, area) + (size_t)s.areas * sizeof(AoeIntRect));
     StateTime = now;
     InterfaceOnly = 0;

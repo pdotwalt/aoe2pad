@@ -83,6 +83,7 @@ _Static_assert(sizeof(AoeWidgetInput) == 0x48 && offsetof(AoeWidgetInput, w) == 
     F(int, takesInput, (void *game, int menus), 0x2f50914) \
     F(void *, panels, (void), 0x2ac3738) \
     F(void, panelInput, (void *panels, const AoeWidgetInput *in), 0x2ac4d18) \
+    F(void *, activePanel, (void *panels, const char *name), 0x2ac6bc8) \
     F(void *, windows, (void), 0x259af50) \
     F(int, pointAt, (void *windows, int x, int y), 0x259b3f4) \
     F(int, press, (void *windows, int button, int x, int y, bool touch, void *manipulators), 0x259b580) \
@@ -132,6 +133,7 @@ typedef struct {
     double glide;           // map momentum, px/s
     int32_t w, h;           // view size, px
     double unit;            // px per unit of the panels' layout files, 0 = not known
+    double scoreTop;        // upper end of the list of scores at the right edge, px; 0 = no list
     int areas;              // HUD panels, px
     AoeIntRect area[AoeMaxAreas];
 } AoeGameState;
@@ -275,6 +277,15 @@ static inline void AoeReadState(const AoeGame *g, void *view, const AoeCam *cam,
         AoeIntRect r = AOE_AT(AoeIntRect, n, 0x28);
         if (r.right > r.left && r.bottom > r.top) s->area[s->areas++] = r;
     }
+}
+
+// The list of scores grows upwards with every player. The game writes down how high it is.
+static inline double AoeScoreTop(const AoeGame *g, double unit, double h) {
+    void *manager = g->panels(), *panel = manager ? g->activePanel(manager, "ScorePanel") : NULL;
+    void *back = panel ? AOE_AT(void *, panel, 0x238) : NULL;
+    if (!back || unit <= 0) return 0;
+    float high = AOE_AT(float, back, 0x44);         // 50 without players
+    return high > 60 && high < 1500 ? fmax(h - (360 + high) * unit, 1) : 0;     // 360: scorepanel.json
 }
 
 // --- Camera ---

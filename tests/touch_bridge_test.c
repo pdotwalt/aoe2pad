@@ -77,6 +77,11 @@ static void panelSize(void) {
     }
     AoeFitPanels(&G, &p, 3840, 2160);
     CHECK(*at == 1);                            // a screen as wide as a PC's: as the game has it
+    // The list of scores: 360 units above the bottom, a line for every player.
+    CHECK(AoeScoreTop(&G, 0.9375, 1800) == 0);
+    Players = 8;
+    CHECK(close_(AoeScoreTop(&G, 0.9375, 1800), 1800 - 794 * 0.9375, 0.01) && AoeScoreTop(&G, 0, 1800) == 0);
+    Players = 0;
     *at = 0;
     AoeFitPanels(&G, &p, 2400, 1800);
     CHECK(*at == 0);                            // not set up yet

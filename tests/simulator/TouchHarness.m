@@ -693,6 +693,24 @@ static void script(void) {
                      [[[NSClassFromString(@"AoeTouchHUD") performSelector:@selector(shared)] valueForKeyPath:@"palette.hidden"] boolValue]; });
     check(gone, @"the Pencil palette closes with the next touch");
 
+    // Eight players: the list of scores reaches up from the minimap.
+    __block CGRect more, idle, deselect;
+    void (^where)(void) = ^{
+        UIView *a = keyNamed(@"More"), *b = keyNamed(@"Idle"), *c = keyNamed(@"Deselect");
+        onMain(^{ more = [a convertRect:a.bounds toView:nil]; idle = [b convertRect:b.bounds toView:nil]; deselect = [c convertRect:c.bounds toView:nil]; });
+    };
+    fresh(Knight, 0);
+    where();
+    check(fabs(CGRectGetMaxY(more) - CGRectGetMaxY(deselect)) < 1, @"no list of scores: both rails end at the same height");
+    onMain(^{ Players = 8; });
+    rest(0.6);
+    where();
+    double list = H - 794 * fmin(W / 3840, H / 2160) * AOE_AT(float, Base, AoeAtPanelScale);
+    check(CGRectGetMaxY(more) <= list && CGRectGetMinY(idle) > H * 0.1 && CGRectGetMaxY(deselect) > list,
+          [NSString stringWithFormat:@"eight players: the right rail ends above the scores (%.0f, scores from %.0f)", CGRectGetMaxY(more), list]);
+    onMain(^{ Players = 0; });
+    rest(0.6);
+
     // Someone at another computer
     fresh(NULL, 0);
     tester(@[fingerPath(@[@[@0, @(UnitX), @(UnitY)], @[@0.06, @(UnitX), @(UnitY)]])]);

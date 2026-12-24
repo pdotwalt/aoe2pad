@@ -145,6 +145,14 @@ static int32_t Counts[3][2];
 
 static int gTakes(void *g, int menus) { (void)g; return menus ? Ui_.menuTakes : Ui_.panelTakes; }
 static void *gPanels(void) { return &Ui_; }
+static int Players;             // in the list of scores
+static void *gActivePanel(void *p, const char *name) {
+    static uint8_t panel[0x400], back[0x100];
+    (void)p;
+    AOE_AT(void *, panel, 0x238) = back;
+    AOE_AT(float, back, 0x44) = 50 + 48 * Players;
+    return strcmp(name, "ScorePanel") ? NULL : panel;
+}
 static void *gDraw(void *g) { (void)g; return Draw; }
 static void gPanelInput(void *p, const AoeWidgetInput *in) {
     (void)p;
@@ -316,7 +324,7 @@ static AoeGame standInGame(void) {
         .drawSystem = gDraw, .telemetry = gTelemetry, .noteActivity = gActive, .setViewLoc = gSetLoc, .unselectAll = gUnselect,
         .findObject = gFind, .attackMove = gAttackMove, .patrol = gPatrol, .garrison = gGarrison, .stop = gStop, .turnGate = gTurn,
         .nextIdle = gIdle, .allIdle = gAllIdle, .visibleArmy = gArmy, .wholeArmy = gWholeArmy, .goToBuilding = gGoTo,
-        .allBuildings = gAllOf, .groupKey = gGroup, .gameMenu = gMenu, .takesInput = gTakes, .panels = gPanels,
+        .allBuildings = gAllOf, .groupKey = gGroup, .gameMenu = gMenu, .takesInput = gTakes, .panels = gPanels, .activePanel = gActivePanel,
         .panelInput = gPanelInput, .windows = gWindows, .pointAt = gPoint, .press = gPress, .release = gRelease, .wheel = gWheel,
         .leave = gLeave, .dropPress = gDrop, .pointer = gWindows, .under = gUnder, .pointIn = gPointIn, .visualOf = gVisual,
         .parentOf = gParent, .listType = gListType, .rangeType = gRangeType, .buttonType = gButtonType, .entryType = gEntryType, .textType = gTextType,

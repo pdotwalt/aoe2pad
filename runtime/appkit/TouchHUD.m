@@ -347,9 +347,14 @@ static UIColor *AoeGold(CGFloat alpha) { return [UIColor colorWithRed:0.88 green
     CGFloat right = w.bounds.size.width - w.safeAreaInsets.right - inset;
     CGFloat h = w.bounds.size.height;
     // Both end at the same height, where thumbs rest, clear of the game's panel.
-    CGFloat bottom = h * 0.52 + self.selectRail.bounds.size.height / 2;
-    self.commandRail.center = CGPointMake(swap ? right : left, bottom - self.commandRail.bounds.size.height / 2);
-    self.selectRail.center = CGPointMake(swap ? left : right, h * 0.52);
+    CGFloat bottom = h * 0.52 + self.selectRail.bounds.size.height / 2, above = bottom;
+    AoeRail *atRight = swap ? self.commandRail : self.selectRail, *atLeft = swap ? self.selectRail : self.commandRail;
+    AoeGameState s = AoeBridgeState();
+    // With many players, the list of scores reaches up to there from the minimap.
+    if (AoeBridgeActive() && s.scoreTop > 0 && s.h > 0)
+        above = MIN(bottom, MAX(h * s.scoreTop / s.h - AoeKeyGap, h * 0.12 + atRight.bounds.size.height));
+    atRight.center = CGPointMake(right, above - atRight.bounds.size.height / 2);
+    atLeft.center = CGPointMake(left, bottom - atLeft.bounds.size.height / 2);
     self.guide.frame = w.bounds;
 }
 
