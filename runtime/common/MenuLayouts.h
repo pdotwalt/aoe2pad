@@ -45,6 +45,25 @@ static const AoeLayoutRule AoeLayoutRules[] = {
     { "panel/panelplayerlogin.xaml", "Height=\"2160\"", "Height=\"@H@\"", 4 },
     { "panel/panelevents.xaml", "Height=\"2160\"", "Height=\"@H@\"", 2 },
     { "panel/panelevents.xaml", "Canvas.Top=\"280\"", "Canvas.Top=\"370\"", 1 },
+
+    // Drop-down lists, everywhere
+    { "systemresourcescombobox.xaml", "MaxDropDownHeight\" Value=\"800\"", "MaxDropDownHeight\" Value=\"1200\"", 5 },
+    { "systemresourcescombobox.xaml", "<ContentPresenter />", "<ContentPresenter Margin=\"0,16\" />", 1 },
+    { "systemresourcescombobox.xaml", "Height=\"80\"", "Height=\"@80+5@\"", 3 },
+
+    // Skirmish
+    { "screen/ScreenSinglePlayerCreate.xaml", "Height=\"2160\" Width=\"3840\" Source=", "Height=\"2160.0\" Width=\"3840\" Source=", 1 },
+    { "screen/ScreenSinglePlayerCreate.xaml", "Height=\"2160\"", "Height=\"@H@\"", 3 },
+    { "screen/ScreenSinglePlayerCreate.xaml", "<RowDefinition Height=\"1086\"/>", "<RowDefinition Height=\"@1086+62@\"/>", 1 },
+    { "screen/ScreenSinglePlayerCreate.xaml", "Height=\"105\"", "Height=\"@105+4@\"", 4 },
+    { "SystemResourcesCreatePlayerItem.xaml", "Height=\"66\"", "Height=\"@66+6@\"", 7 },
+    { "SystemResourcesCreatePlayerItem.xaml", "<RowDefinition Height=\"10\"/>", "<RowDefinition Height=\"@10+1@\"/>", 1 },
+    { "SystemResourcesCreatePlayerItem.xaml", "Height=\"50\"", "Height=\"@50+6@\"", 2 },
+    { "SystemResourcesCreatePlayerItem.xaml", "Height=\"60\"", "Height=\"@60+6@\"", 1 },
+    { "SystemResourcesCreatePlayerItem.xaml", "x:Name=\"PlayerNameComboBox\"", "x:Name=\"PlayerNameComboBox\" Height=\"@60+6@\"", 1 },
+    { "tab/tabsingleplayercreategamesettings.xaml", "Margin=\"0,0,0,20\"", "Margin=\"0,0,0,@20+2@\"", 18 },
+    { "tab/tabsingleplayercreatemapsettings.xaml", "Margin=\"0,0,0,20\"", "Margin=\"0,0,0,@20+2@\"", 6 },
+    { "tab/tabsingleplayercreatemapsettings.xaml", "Height=\"66\"", "Height=\"@66+7@\"", 3 },
 };
 
 // Height of the page for a screen, or 0 when the game's own page fits.
